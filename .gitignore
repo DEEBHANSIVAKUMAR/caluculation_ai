@@ -1,0 +1,60 @@
+# Dependencies
+node_modules/
+**/node_modules/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Build outputs
+frontend/dist/
+frontend/build/
+backend/dist/
+
+# Environment files
+.env
+.env.local
+.env.*.local
+backend/.env
+frontend/.env
+python-service/.env
+!**/.env.example
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Uploads
+backend/uploads/*
+!backend/uploads/.gitkeep
+
+# Python models
+python-service/models/*.pth
+python-service/models/*.onnx
+!python-service/models/.gitkeep
+
+# Docker
+.docker/
+
+# Coverage
+coverage/
+
+# Testing
+.nyc_output/
+
+# Misc
+*.tgz
+.cache/
