@@ -28,8 +28,20 @@ if not checkpoint_path.exists():
     )
 
 import gradio as gr
-import uvicorn
+try:
+    import spaces
+except ImportError:
+    class _SpacesFallback:
+        @staticmethod
+        def GPU(fn=None, **_kwargs):
+            return fn if fn is not None else (lambda f: f)
+    spaces = _SpacesFallback()
+
 from app.main import app as fastapi_app
+
+@spaces.GPU
+def check_service_status():
+    return "SAM Boundary Detection Service is ready."
 
 with gr.Blocks(title="SAM Boundary Detection Service") as demo:
     gr.Markdown(
@@ -40,9 +52,20 @@ with gr.Blocks(title="SAM Boundary Detection Service") as demo:
         "- Point detection: `POST /detect-boundary/points`\n"
         "- Box detection: `POST /detect-boundary/box`"
     )
-
-app = gr.mount_gradio_app(fastapi_app, demo, path="/")
+    status_btn = gr.Button("Check Service Status")
+    status_out = gr.Textbox(label="Status")
+    status_btn.click(fn=check_service_status, outputs=status_out)
 
 if __name__ == "__main__":
-    port = int(os.getenv("PORT", "7860"))
-    uvicorn.run(app, host="0.0.0.0", port=port)
+    demo.launch(prevent_thread_lock=True)
+    # Attach FastAPI SAM routes directly onto Gradio's FastAPI server
+    for route in fastapi_app.routes:
+        if getattr(route, "path", None) in {
+            "/health",
+            "/detect-boundary/auto",
+            "/detect-boundary/points",
+            "/detect-boundary/box",
+            "/detect-boundary/multi-image",
+        }:
+            demo.app.router.routes.append(route)
+    demo.block_thread()
