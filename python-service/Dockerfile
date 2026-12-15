@@ -20,4 +20,4 @@ RUN mkdir -p models
 
 EXPOSE 8000
 
-CMD ["python", "-m", "app.main"]
+CMD ["sh", "-c", "python download_model.py vit_b && python -m app.main"]
