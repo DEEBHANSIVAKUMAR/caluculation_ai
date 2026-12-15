@@ -77,6 +77,9 @@ def main():
 
     if filepath.exists():
         print(f"\nModel already exists: {filepath}")
+        if not sys.stdin.isatty():
+            print("Skipping download.")
+            return
         response = input("Re-download? (y/N): ").strip().lower()
         if response != 'y':
             print("Skipping download.")
