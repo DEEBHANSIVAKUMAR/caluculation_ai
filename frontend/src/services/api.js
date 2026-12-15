@@ -7,7 +7,7 @@ const BACKEND_ORIGIN = import.meta.env.VITE_API_URL
 
 export function getImageUrl(url) {
   if (!url) return '';
-  if (/^https?:\/\//i.test(url)) return url;
+  if (/^(https?:|data:|blob:)/i.test(url)) return url;
   return BACKEND_ORIGIN ? `${BACKEND_ORIGIN}${url.startsWith('/') ? url : `/${url}`}` : url;
 }
 

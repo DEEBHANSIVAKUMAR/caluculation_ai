@@ -161,16 +161,36 @@ export const uploadImages = async (req, res) => {
       });
     }
 
-    const uploadedImages = files.map((file) => ({
-      filename: file.filename,
-      originalName: file.originalname,
-      mimeType: file.mimetype,
-      size: file.size,
-      path: file.path,
-      url: `/uploads/${file.filename}`,
-      width: file.metadata?.width,
-      height: file.metadata?.height,
-    }));
+    const uploadedImages = await Promise.all(
+      files.map(async (file) => {
+        const meta = await sharp(file.buffer).metadata();
+        let outputBuffer = file.buffer;
+        let outputMime = file.mimetype;
+
+        // Keep stored base64 compact for serverless/MongoDB (16MB doc limit)
+        if (file.buffer.length > 1024 * 1024) {
+          outputBuffer = await sharp(file.buffer)
+            .rotate()
+            .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
+            .jpeg({ quality: 85 })
+            .toBuffer();
+          outputMime = 'image/jpeg';
+        }
+
+        const outMeta = outputBuffer === file.buffer ? meta : await sharp(outputBuffer).metadata();
+        const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}-${file.originalname}`;
+
+        return {
+          filename,
+          originalName: file.originalname,
+          mimeType: outputMime,
+          size: outputBuffer.length,
+          url: `data:${outputMime};base64,${outputBuffer.toString('base64')}`,
+          width: outMeta.width,
+          height: outMeta.height,
+        };
+      })
+    );
 
     project.images.push(...uploadedImages);
     project.status = 'processing';

@@ -21,6 +21,20 @@ class PythonService {
   }
 
   async _readImageBlob(imagePathOrUrl) {
+    if (typeof imagePathOrUrl === 'string' && imagePathOrUrl.startsWith('data:')) {
+      const match = imagePathOrUrl.match(/^data:([^;]+);base64,(.+)$/);
+      if (!match) {
+        throw new Error('Invalid data URL for image');
+      }
+      const mimeType = match[1] || 'image/jpeg';
+      const buffer = Buffer.from(match[2], 'base64');
+      const ext = mimeType.split('/')[1] || 'jpg';
+      return {
+        blob: new Blob([buffer], { type: mimeType }),
+        filename: `image.${ext}`,
+      };
+    }
+
     if (/^https?:\/\//i.test(imagePathOrUrl)) {
       const imageResponse = await fetch(imagePathOrUrl);
       if (!imageResponse.ok) {
