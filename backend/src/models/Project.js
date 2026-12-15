@@ -6,7 +6,7 @@ const imageSchema = new mongoose.Schema(
     originalName: { type: String, required: true },
     mimeType: { type: String, required: true },
     size: { type: Number, required: true },
-    path: { type: String, required: true },
+    path: { type: String },
     url: { type: String, required: true },
     width: { type: Number },
     height: { type: Number },
