@@ -163,21 +163,32 @@ export const uploadImages = async (req, res) => {
 
     const uploadedImages = await Promise.all(
       files.map(async (file) => {
-        const meta = await sharp(file.buffer).metadata();
         let outputBuffer = file.buffer;
         let outputMime = file.mimetype;
+        let width;
+        let height;
 
-        // Keep stored base64 compact for serverless/MongoDB (16MB doc limit)
-        if (file.buffer.length > 1024 * 1024) {
-          outputBuffer = await sharp(file.buffer)
-            .rotate()
-            .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
-            .jpeg({ quality: 85 })
-            .toBuffer();
-          outputMime = 'image/jpeg';
+        try {
+          const meta = await sharp(file.buffer).metadata();
+          width = meta.width;
+          height = meta.height;
+
+          // Keep stored base64 compact for serverless/MongoDB (16MB doc limit)
+          if (file.buffer.length > 1024 * 1024) {
+            outputBuffer = await sharp(file.buffer)
+              .rotate()
+              .resize({ width: 1920, height: 1920, fit: 'inside', withoutEnlargement: true })
+              .jpeg({ quality: 85 })
+              .toBuffer();
+            outputMime = 'image/jpeg';
+            const outMeta = await sharp(outputBuffer).metadata();
+            width = outMeta.width;
+            height = outMeta.height;
+          }
+        } catch (sharpErr) {
+          console.warn('Sharp processing fallback to raw buffer:', sharpErr.message);
         }
 
-        const outMeta = outputBuffer === file.buffer ? meta : await sharp(outputBuffer).metadata();
         const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}-${file.originalname}`;
 
         return {
@@ -186,8 +197,8 @@ export const uploadImages = async (req, res) => {
           mimeType: outputMime,
           size: outputBuffer.length,
           url: `data:${outputMime};base64,${outputBuffer.toString('base64')}`,
-          width: outMeta.width,
-          height: outMeta.height,
+          width,
+          height,
         };
       })
     );

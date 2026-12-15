@@ -86,7 +86,7 @@ export default function AreaCalculator() {
       }
       toast.success(`${images.length} image(s) uploaded`);
     } catch (error) {
-      toast.error('Failed to upload images');
+      toast.error(error.response?.data?.error || error.response?.data?.message || error.message || 'Failed to upload images');
     } finally {
       setProcessing(false);
     }
