@@ -16,6 +16,7 @@ import clsx from 'clsx';
 import ImageAnnotation from '../components/area/ImageAnnotation';
 import CalculationSteps from '../components/education/CalculationSteps';
 import ResultDisplay from '../components/common/ResultDisplay';
+import CameraCapture from '../components/common/CameraCapture';
 import { getImageUrl } from '../services/api';
 
 const projectSchema = z.object({
@@ -32,7 +33,7 @@ const STEPS = [
   { id: 'details', label: 'Project Details', icon: '📝' },
   { id: 'upload', label: 'Upload Image', icon: '📷' },
   { id: 'calibrate', label: 'Calibrate Scale', icon: '📏' },
-  { id: 'detect', label: 'Detect Boundary', icon: '🔍' },
+  { id: 'detect', label: 'Mark Boundary', icon: '🔍' },
   { id: 'calculate', label: 'Calculate Area', icon: '🧮' },
 ];
 
@@ -91,14 +92,17 @@ export default function AreaCalculator() {
     }
   };
 
-  const handleProcessImage = async () => {
+  const handleProcessImage = async (manualBoundary = null) => {
     if (!projectId || !selectedImageId) return;
     setProcessing(true);
     try {
-      const result = await processImage(projectId, selectedImageId, { promptType: 'auto' });
+      const options = manualBoundary
+        ? { promptType: 'manual', boundary: manualBoundary }
+        : { promptType: 'auto' };
+      const result = await processImage(projectId, selectedImageId, options);
       setBoundaryData(result);
-      toast.success('Boundary detected!');
-      setCurrentStep(4); // Go to calculate step
+      toast.success(manualBoundary ? 'Border saved!' : 'Boundary detected!');
+      setCurrentStep(4);
     } catch (error) {
       toast.error(error.response?.data?.error || error.response?.data?.message || 'Failed to detect boundary');
     } finally {
@@ -107,15 +111,16 @@ export default function AreaCalculator() {
   };
 
   const handleCalculate = async () => {
-    if (!projectId || !selectedImageId || !boundaryData) return;
+    if (!projectId || !selectedImageId) return;
     setCalculating(true);
     try {
       const result = await calculateArea(projectId, selectedImageId, 'greens-theorem', scaleReference);
       setCalculationResult(result);
       setCalculationSteps(result.steps || []);
+      setShowSteps(true);
       toast.success('Area calculated successfully!');
     } catch (error) {
-      toast.error('Failed to calculate area');
+      toast.error(error.response?.data?.message || 'Failed to calculate area');
     } finally {
       setCalculating(false);
     }
@@ -154,7 +159,7 @@ export default function AreaCalculator() {
       case 1: return uploadedImages.length > 0;
       case 2: return scaleReference.knownLength > 0 && scaleReference.pixelLength > 0;
       case 3: return !!boundaryData;
-      case 4: return !!boundaryData;
+      case 4: return !!selectedImageId;
       default: return false;
     }
   };
@@ -237,7 +242,9 @@ export default function AreaCalculator() {
               <BoundaryDetectionStep
                 imageUrl={uploadedImages.find(img => img._id === selectedImageId)?.url}
                 boundaryData={boundaryData}
-                onDetect={handleProcessImage}
+                onDetect={() => handleProcessImage()}
+                onSaveManual={(points) => handleProcessImage(points)}
+                onResetBoundary={() => setBoundaryData(null)}
                 processing={processing}
               />
             )}
@@ -314,11 +321,14 @@ function ImageUploadStep({ uploadedImages, selectedImageId, setSelectedImageId, 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-secondary-900 mb-4">Upload Photograph</h2>
+        <h2 className="text-lg font-semibold text-secondary-900 mb-4">Upload or Capture Photograph</h2>
         <p className="text-secondary-600 mb-4">
-          Upload a clear photograph of the irregular land or object. Ensure good lighting and contrast for best boundary detection.
+          Upload a clear photograph of the irregular land or object, or capture one in real time using your camera.
         </p>
-        <Dropzone onFilesChange={onFilesChange} disabled={processing} />
+        <div className="space-y-4">
+          <Dropzone onFilesChange={onFilesChange} disabled={processing} />
+          <CameraCapture onCapture={onFilesChange} disabled={processing} />
+        </div>
       </div>
 
       {uploadedImages.length > 0 && (
@@ -437,27 +447,36 @@ function CalibrationStep({ imageUrl, scaleReference, setScaleReference, calibrat
   );
 }
 
-function BoundaryDetectionStep({ imageUrl, boundaryData, onDetect, processing }) {
+function BoundaryDetectionStep({ imageUrl, boundaryData, onDetect, onSaveManual, onResetBoundary, processing }) {
+  const [detectMode, setDetectMode] = useState('manual');
+  const [drawPoints, setDrawPoints] = useState([]);
+
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-secondary-900 mb-4">Detect Boundary</h2>
+        <h2 className="text-lg font-semibold text-secondary-900 mb-2">Mark or Detect Land Boundary</h2>
         <p className="text-secondary-600 mb-4">
-          AI will automatically detect the boundary of the irregular shape using the Segment Anything Model (SAM).
+          Mark the corners of your land border manually (n points) or let AI detect the boundary automatically.
+          Only the area inside this border will be calculated.
         </p>
       </div>
 
       <Card className="p-4">
         {boundaryData ? (
           <div>
-            <div className="flex items-center gap-3 mb-4">
-              <Badge variant="success" className="flex items-center gap-1">
-                <CheckCircle className="w-3 h-3" />
-                Boundary Detected
-              </Badge>
-              <span className="text-sm text-secondary-600">
-                {boundaryData.boundaries?.length || 0} boundary(s) found
-              </span>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <div className="flex items-center gap-3">
+                <Badge variant="success" className="flex items-center gap-1">
+                  <CheckCircle className="w-3 h-3" />
+                  Boundary Ready
+                </Badge>
+                <span className="text-sm text-secondary-600">
+                  {boundaryData.best_boundary?.length || 0} border point(s)
+                </span>
+              </div>
+              <Button variant="outline" size="sm" onClick={onResetBoundary}>
+                Re-mark / Change Border
+              </Button>
             </div>
             <ImageAnnotation
               imageUrl={imageUrl}
@@ -466,12 +485,69 @@ function BoundaryDetectionStep({ imageUrl, boundaryData, onDetect, processing })
             />
           </div>
         ) : (
-          <div className="text-center py-8">
-            <Brain className="w-12 h-12 text-secondary-300 mx-auto mb-4" />
-            <p className="text-secondary-600 mb-4">Click the button below to detect the boundary automatically</p>
-            <Button onClick={onDetect} disabled={processing} leftIcon={<Brain className="w-4 h-4" />} size="lg">
-              {processing ? 'Detecting...' : 'Detect Boundary with AI'}
-            </Button>
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant={detectMode === 'manual' ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => setDetectMode('manual')}
+              >
+                Mark Border Manually (n points)
+              </Button>
+              <Button
+                variant={detectMode === 'ai' ? 'primary' : 'outline'}
+                size="sm"
+                leftIcon={<Brain className="w-4 h-4" />}
+                onClick={() => setDetectMode('ai')}
+              >
+                Auto Detect with AI
+              </Button>
+            </div>
+
+            {detectMode === 'manual' ? (
+              <div className="space-y-4">
+                <ImageAnnotation
+                  imageUrl={imageUrl}
+                  mode="draw"
+                  drawPoints={drawPoints}
+                  onDrawPointsChange={setDrawPoints}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setDrawPoints(prev => prev.slice(0, -1))}
+                      disabled={drawPoints.length === 0 || processing}
+                    >
+                      Undo Point
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => setDrawPoints([])}
+                      disabled={drawPoints.length === 0 || processing}
+                    >
+                      Clear
+                    </Button>
+                  </div>
+                  <Button
+                    onClick={() => onSaveManual(drawPoints)}
+                    disabled={drawPoints.length < 3 || processing}
+                  >
+                    {processing ? 'Saving...' : `Confirm Border (${drawPoints.length} pts)`}
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-8">
+                <Brain className="w-12 h-12 text-secondary-300 mx-auto mb-4" />
+                <p className="text-secondary-600 mb-4">Click the button below to detect the boundary automatically with SAM</p>
+                <Button onClick={onDetect} disabled={processing} leftIcon={<Brain className="w-4 h-4" />} size="lg">
+                  {processing ? 'Detecting...' : 'Detect Boundary with AI'}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -509,7 +585,7 @@ function CalculationStep({ boundaryData, scaleReference, result, steps, showStep
             type="area"
             steps={steps}
             showSteps={showSteps}
-            onToggleSteps={setShowSteps}
+            onToggleSteps={() => setShowSteps(prev => !prev)}
           />
         ) : (
           <div className="text-center py-8">
@@ -522,7 +598,7 @@ function CalculationStep({ boundaryData, scaleReference, result, steps, showStep
         )}
       </Card>
 
-      {!hasResult && boundaryData && (
+      {!hasResult && (
         <Card className="p-4 bg-primary-50 border-primary-200">
           <h4 className="font-medium text-primary-900 mb-2">What will happen:</h4>
           <ol className="text-sm text-primary-800 space-y-1 list-decimal list-inside">

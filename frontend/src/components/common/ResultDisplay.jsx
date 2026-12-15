@@ -1,9 +1,102 @@
 import { useState } from 'react';
 import { ChevronDown, ChevronUp, Download, Copy, Check, ExternalLink, Calculator, Box as Cube } from 'lucide-react';
 import clsx from 'clsx';
+import toast from 'react-hot-toast';
+import { getImageUrl } from '../../services/api';
+import { downloadPdfReport } from '../../utils/pdfReport';
+
+function StepImageCard({ item }) {
+  const [dims, setDims] = useState(null);
+  const boundary = item.boundary || [];
+
+  return (
+    <div className="rounded-lg border border-secondary-200 bg-white overflow-hidden">
+      <div className="relative bg-secondary-100 flex items-center justify-center">
+        <img
+          src={getImageUrl(item.url)}
+          alt={item.label || 'Calculation step visual'}
+          className="w-full max-h-56 object-contain block"
+          onLoad={(e) => {
+            setDims({ w: e.target.naturalWidth, h: e.target.naturalHeight });
+          }}
+        />
+        {dims && boundary.length >= 3 && (
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none"
+            viewBox={`0 0 ${dims.w} ${dims.h}`}
+            preserveAspectRatio="xMidYMid meet"
+          >
+            <polygon
+              points={boundary.map((v) => `${v.x},${v.y}`).join(' ')}
+              fill={item.fillColor || 'rgba(14, 165, 233, 0.25)'}
+              stroke={item.strokeColor || '#0ea5e9'}
+              strokeWidth={Math.max(dims.w, dims.h) * 0.004}
+            />
+            {item.showVertices && boundary.map((v, idx) => (
+              <g key={idx}>
+                <circle
+                  cx={v.x}
+                  cy={v.y}
+                  r={Math.max(dims.w, dims.h) * 0.007}
+                  fill={item.strokeColor || '#0ea5e9'}
+                  stroke="#ffffff"
+                  strokeWidth={Math.max(dims.w, dims.h) * 0.002}
+                />
+                {boundary.length <= 25 && (
+                  <text
+                    x={v.x}
+                    y={v.y - Math.max(dims.w, dims.h) * 0.012}
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    stroke="#0f172a"
+                    strokeWidth={Math.max(dims.w, dims.h) * 0.003}
+                    paintOrder="stroke"
+                    fontSize={Math.max(dims.w, dims.h) * 0.022}
+                    fontWeight="bold"
+                  >
+                    {idx + 1}
+                  </text>
+                )}
+              </g>
+            ))}
+          </svg>
+        )}
+        {item.badge && (
+          <span className="absolute bottom-2 right-2 bg-secondary-900/85 text-white text-xs font-medium px-2.5 py-1 rounded-md shadow">
+            {item.badge}
+          </span>
+        )}
+      </div>
+      {item.label && (
+        <div className="px-3 py-1.5 text-xs font-medium text-secondary-700 bg-secondary-50 border-t border-secondary-200">
+          {item.label}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StepVisual({ visualData }) {
+  if (!visualData?.images?.length) return null;
+
+  return (
+    <div className="mt-3 p-3 bg-secondary-50 rounded-lg border border-secondary-200">
+      <div className={clsx('grid gap-3', visualData.images.length === 1 ? 'grid-cols-1 max-w-md' : 'grid-cols-1 sm:grid-cols-2')}>
+        {visualData.images.map((item, idx) => (
+          <StepImageCard key={idx} item={item} />
+        ))}
+      </div>
+      {visualData.caption && (
+        <p className="mt-2 text-xs text-secondary-600 font-medium">{visualData.caption}</p>
+      )}
+    </div>
+  );
+}
 
 export default function ResultDisplay({ result, type, steps, showSteps, onToggleSteps }) {
   const [copiedUnit, setCopiedUnit] = useState(null);
+  const [generatingPdf, setGeneratingPdf] = useState(false);
+  const displaySteps = steps?.length ? steps : (result?.steps || []);
 
   const units = type === 'area'
     ? [
@@ -47,34 +140,23 @@ export default function ResultDisplay({ result, type, steps, showSteps, onToggle
     setTimeout(() => setCopiedUnit(null), 2000);
   };
 
-  const downloadReport = () => {
-    const report = `
-Area/Volume Estimation Report
-=============================
-Project Type: ${type === 'area' ? 'Area' : 'Volume'}
-Method: ${result.method}
-Date: ${new Date().toLocaleString()}
-
-Primary Result: ${primaryValue.toFixed(4)} ${primaryUnit}
-Confidence: ${result.confidence}%
-
-All Units:
-${units.map(u => `${u.label}: ${(convertedValues[u.key] ?? 0).toFixed(4)} ${u.symbol}`).join('\n')}
-
-Parameters:
-${JSON.stringify(result.parameters, null, 2)}
-
-Steps:
-${steps?.map((s, i) => `${i + 1}. ${s.title}: ${s.description}`).join('\n') || 'N/A'}
-    `.trim();
-
-    const blob = new Blob([report], { type: 'text/plain' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${type}-estimation-${Date.now()}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const downloadReport = async () => {
+    setGeneratingPdf(true);
+    try {
+      await downloadPdfReport({
+        type,
+        result,
+        units,
+        convertedValues,
+        primaryValue,
+        primaryUnit,
+        steps: displaySteps,
+      });
+    } catch (error) {
+      toast.error(error.message || 'Failed to generate PDF report');
+    } finally {
+      setGeneratingPdf(false);
+    }
   };
 
   return (
@@ -131,9 +213,9 @@ ${steps?.map((s, i) => `${i + 1}. ${s.title}: ${s.description}`).join('\n') || '
       </div>
 
       <div className="flex flex-wrap gap-3">
-        <button onClick={downloadReport} className="btn-outline flex items-center gap-2">
+        <button onClick={downloadReport} disabled={generatingPdf} className="btn-outline flex items-center gap-2">
           <Download className="w-4 h-4" />
-          Download Report
+          {generatingPdf ? 'Preparing PDF...' : 'Download PDF Report'}
         </button>
         <button onClick={() => copyToClipboard(primaryValue, primaryUnit)} className="btn-ghost flex items-center gap-2">
           <Copy className="w-4 h-4" />
@@ -145,14 +227,14 @@ ${steps?.map((s, i) => `${i + 1}. ${s.title}: ${s.description}`).join('\n') || '
         </button>
       </div>
 
-      {showSteps && steps && (
+      {showSteps && displaySteps.length > 0 && (
         <div className="border-t border-secondary-200 pt-6 animate-in">
           <div className="flex items-center gap-2 mb-4">
             <Calculator className="w-5 h-5 text-primary-600" />
             <h3 className="font-semibold text-secondary-900">Step-by-Step Mathematical Explanation</h3>
           </div>
           <div className="space-y-4">
-            {steps.map((step, index) => (
+            {displaySteps.map((step, index) => (
               <div key={step.stepNumber || index} className="math-step p-4">
                 <div className="flex items-start gap-3">
                   <div className="flex-shrink-0 w-8 h-8 rounded-full bg-primary-100 flex items-center justify-center text-primary-600 font-medium text-sm">
@@ -167,11 +249,12 @@ ${steps?.map((s, i) => `${i + 1}. ${s.title}: ${s.description}`).join('\n') || '
                       </span>
                     )}
                     {step.formula && (
-                      <div className="mt-2 math-formula">{step.formula}</div>
+                      <div className="mt-2 math-formula whitespace-pre-line overflow-x-auto text-xs sm:text-sm leading-relaxed">{step.formula}</div>
                     )}
                     {step.explanation && (
                       <p className="mt-2 text-sm text-secondary-600">{step.explanation}</p>
                     )}
+                    <StepVisual visualData={step.visualData} />
                     {step.learningNotes && step.learningNotes.length > 0 && (
                       <ul className="mt-2 list-disc list-inside space-y-1 text-sm text-secondary-600">
                         {step.learningNotes.map((note, i) => (

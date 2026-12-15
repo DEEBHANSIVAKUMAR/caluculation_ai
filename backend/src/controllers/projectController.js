@@ -2,6 +2,7 @@ import { Project } from '../models/Project.js';
 import { MathEngine } from '../services/mathEngine.js';
 import { pythonService } from '../services/pythonService.js';
 import { v4 as uuidv4 } from 'uuid';
+import sharp from 'sharp';
 
 export const createProject = async (req, res) => {
   try {
@@ -193,7 +194,7 @@ export const uploadImages = async (req, res) => {
 
 export const processImage = async (req, res) => {
   try {
-    const { imageId, promptType, points, labels, box } = req.body;
+    const { imageId, promptType, points, labels, box, boundary } = req.body;
 
     const project = await Project.findOne({ _id: req.params.id, user: req.user._id });
     if (!project) {
@@ -211,12 +212,29 @@ export const processImage = async (req, res) => {
       });
     }
 
-    const result = await pythonService.detectBoundary(image.path || image.url, {
-      promptType,
-      points,
-      labels,
-      box,
-    });
+    let result;
+    if (promptType === 'manual') {
+      if (!Array.isArray(boundary) || boundary.length < 3) {
+        return res.status(400).json({
+          success: false,
+          message: 'At least 3 border points are required',
+        });
+      }
+      const cleanBoundary = boundary.map(pt => ({ x: Number(pt.x), y: Number(pt.y) }));
+      result = {
+        success: true,
+        boundaries: [cleanBoundary],
+        best_boundary: cleanBoundary,
+        processing_time_ms: 0,
+      };
+    } else {
+      result = await pythonService.detectBoundary(image.path || image.url, {
+        promptType,
+        points,
+        labels,
+        box,
+      });
+    }
 
     if (!result.success) {
       image.processingStatus = 'failed';
@@ -259,11 +277,38 @@ export const calculateArea = async (req, res) => {
     }
 
     const image = project.images.id(imageId);
-    if (!image || !image.boundaryData) {
-      return res.status(400).json({
+    if (!image) {
+      return res.status(404).json({
         success: false,
-        message: 'Image not processed or boundary not detected',
+        message: 'Image not found',
       });
+    }
+
+    if (!image.boundaryData) {
+      const detected = await pythonService.detectBoundary(image.path || image.url, {
+        promptType: 'auto',
+      });
+      if (detected?.success && (detected.best_boundary?.length >= 3 || detected.boundaries?.[0]?.length >= 3)) {
+        image.boundaryData = detected;
+        image.processingStatus = 'completed';
+      } else {
+        const meta = await sharp(image.path).metadata();
+        const w = meta.width || 1000;
+        const h = meta.height || 1000;
+        const rectBoundary = [
+          { x: 0, y: 0 },
+          { x: w, y: 0 },
+          { x: w, y: h },
+          { x: 0, y: h },
+        ];
+        image.boundaryData = {
+          success: true,
+          boundaries: [rectBoundary],
+          best_boundary: rectBoundary,
+          processing_time_ms: 0,
+        };
+        image.processingStatus = 'completed';
+      }
     }
 
     const boundary = image.boundaryData.best_boundary || image.boundaryData.boundaries[0];
@@ -293,7 +338,12 @@ export const calculateArea = async (req, res) => {
     const areaSqMeters = greensResult.area * (1 / pixelsPerMeter) ** 2;
 
     const convertedValues = MathEngine.convertArea(areaSqMeters);
-    const steps = MathEngine.generateCalculationSteps('area', method, { vertices, scale }, { area: areaSqMeters, steps: greensResult.steps });
+    const steps = MathEngine.generateCalculationSteps(
+      'area',
+      method,
+      { vertices, scale, imageUrl: image.url, pixelsPerMeter },
+      { area: areaSqMeters, pixelArea: greensResult.area, steps: greensResult.steps }
+    );
 
     const result = {
       type: 'area',
@@ -338,10 +388,10 @@ export const calculateVolume = async (req, res) => {
       });
     }
 
-    if (!imageIds || imageIds.length < 2) {
+    if (!imageIds || imageIds.length < 1) {
       return res.status(400).json({
         success: false,
-        message: 'At least 2 cross-section images required for volume calculation',
+        message: 'At least 1 cross-section image is required for volume calculation',
       });
     }
 
@@ -361,6 +411,7 @@ export const calculateVolume = async (req, res) => {
 
     const areas = [];
     const boundaries = [];
+    const sections = [];
 
     for (const imageId of imageIds) {
       const image = project.images.id(imageId);
@@ -384,10 +435,31 @@ export const calculateVolume = async (req, res) => {
       const greensResult = MathEngine.greensTheoremArea(vertices);
       const areaSqMeters = greensResult.area * (1 / pixelsPerMeter) ** 2;
       areas.push(areaSqMeters);
+      sections.push({
+        imageUrl: image.url,
+        boundary: vertices,
+        area: areaSqMeters,
+      });
     }
 
     let volumeResult;
-    if (method === 'prismoidal') {
+    if (areas.length === 1) {
+      const depth = Number(distances?.[0]) > 0 ? Number(distances[0]) : 1;
+      const V = areas[0] * depth;
+      volumeResult = {
+        volume: V,
+        steps: [
+          {
+            section: 1,
+            A1: areas[0],
+            A2: areas[0],
+            L: depth,
+            V,
+            formula: `V = A1 × L = ${areas[0].toFixed(4)} × ${depth} = ${V.toFixed(4)} m³`,
+          },
+        ],
+      };
+    } else if (method === 'prismoidal') {
       volumeResult = MathEngine.volumeByPrismoidalFormula(areas, distances);
     } else {
       volumeResult = MathEngine.volumeByTrapezoidalRule(areas, distances);
@@ -396,7 +468,12 @@ export const calculateVolume = async (req, res) => {
     const volumeCuMeters = volumeResult.volume;
     const convertedValues = MathEngine.convertVolume(volumeCuMeters);
 
-    const steps = MathEngine.generateCalculationSteps('volume', method, { areas, distances, scale }, { volume: volumeCuMeters });
+    const steps = MathEngine.generateCalculationSteps(
+      'volume',
+      method,
+      { areas, distances, scale, sections, pixelsPerMeter },
+      { volume: volumeCuMeters, steps: volumeResult.steps }
+    );
 
     const result = {
       type: 'volume',

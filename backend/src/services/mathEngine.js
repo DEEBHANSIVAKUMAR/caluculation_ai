@@ -190,7 +190,7 @@ export class MathEngine {
         A2,
         L,
         V,
-        formula: `V = (L/6) * (A₁ + 4√(A₁A₂) + A₂) = (${L}/6) * (${A1} + 4√(${A1}*${A2}) + ${A2}) = ${V}`,
+        formula: `V${i + 1} = (${L}/6) × (${A1.toFixed(4)} + 4√(${A1.toFixed(4)} × ${A2.toFixed(4)}) + ${A2.toFixed(4)}) = ${V.toFixed(4)} m³`,
       });
     }
 
@@ -224,7 +224,7 @@ export class MathEngine {
         A2,
         L,
         V,
-        formula: `V = L * (A₁ + A₂) / 2 = ${L} * (${A1} + ${A2}) / 2 = ${V}`,
+        formula: `V${i + 1} = ${L} × (${A1.toFixed(4)} + ${A2.toFixed(4)}) / 2 = ${V.toFixed(4)} m³`,
       });
     }
 
@@ -281,76 +281,362 @@ export class MathEngine {
   static generateCalculationSteps(type, method, inputData, result) {
     const steps = [];
     let stepNumber = 1;
+    const scale = inputData.scale || {};
+    const pixelsPerMeter = inputData.pixelsPerMeter || 100;
+    const metersPerPixel = 1 / pixelsPerMeter;
+    const areaScaleFactor = metersPerPixel ** 2;
+
+    if (type === 'area') {
+      const vertices = inputData.vertices || [];
+      const imageUrl = inputData.imageUrl || null;
+      const pixelArea = result.pixelArea ?? (result.area / areaScaleFactor);
+      const converted = this.convertArea(result.area);
+      const edgeSteps = Array.isArray(result.steps) ? result.steps : [];
+      const rawSignedSum = edgeSteps.length > 0
+        ? edgeSteps[edgeSteps.length - 1].runningSum
+        : pixelArea * 2;
+
+      steps.push({
+        stepNumber: stepNumber++,
+        title: 'Step 1: Scale Calibration (Pixels → Meters)',
+        description: `Convert your calibration reference (${scale.knownLength || 1} ${scale.knownLengthUnit || 'm'} = ${scale.pixelLength || 100} px) into a per-pixel scale factor.`,
+        mathematicalConcept: 'Scale Calibration',
+        formula: [
+          `Pixels per meter = ${pixelsPerMeter.toFixed(4)} px/m`,
+          `Meters per pixel = 1 / ${pixelsPerMeter.toFixed(4)} = ${metersPerPixel.toFixed(6)} m/px`,
+          `Area per pixel²  = (${metersPerPixel.toFixed(6)})² = ${areaScaleFactor.toExponential(4)} m²/px²`,
+        ].join('\n'),
+        inputData: { scale },
+        outputData: { pixelsPerMeter, metersPerPixel, areaScaleFactor },
+        visualData: imageUrl ? {
+          mode: 'scale',
+          caption: `Reference scale applied to image: ${scale.knownLength || 1} ${scale.knownLengthUnit || 'm'} = ${scale.pixelLength || 100} px`,
+          images: [{ url: imageUrl, label: 'Calibrated Input Image' }],
+        } : null,
+        explanation: 'Because the photo is measured in pixels, we first find how many real-world meters each pixel represents.',
+      });
+
+      steps.push({
+        stepNumber: stepNumber++,
+        title: `Step 2: Boundary Vertices Extraction (${vertices.length} Points)`,
+        description: `Extracted ${vertices.length} ordered corner coordinates (xᵢ, yᵢ) around the boundary of the region.`,
+        mathematicalConcept: 'Polygon Boundary Coordinates',
+        formula: vertices
+          .map((v, i) => `P${i + 1} = (${Math.round(v.x)}, ${Math.round(v.y)})`)
+          .join('\n'),
+        inputData: { vertexCount: vertices.length },
+        outputData: { vertexCount: vertices.length },
+        visualData: imageUrl ? {
+          mode: 'boundary',
+          caption: `Marked/detected polygon with ${vertices.length} boundary points`,
+          images: [{
+            url: imageUrl,
+            boundary: vertices,
+            showVertices: true,
+            strokeColor: '#0ea5e9',
+            fillColor: 'rgba(14, 165, 233, 0.12)',
+            label: `${vertices.length} Boundary Corners`,
+          }],
+        } : null,
+        explanation: 'Each vertex Pᵢ(xᵢ, yᵢ) marks a corner of the polygon in pixel coordinates.',
+      });
+
+      const edgeLines = edgeSteps.map((s) => {
+        return `Edge ${s.step} [P${s.step}→P${(s.step % vertices.length) + 1}]: (${Math.round(s.vertexI.x)}×${Math.round(s.vertexJ.y)}) − (${Math.round(s.vertexJ.x)}×${Math.round(s.vertexI.y)}) = ${Math.round(s.term)}   (Running Sum = ${Math.round(s.runningSum)})`;
+      });
+
+      steps.push({
+        stepNumber: stepNumber++,
+        title: 'Step 3: Green\'s Theorem — Edge-by-Edge Cross Products',
+        description: `For every consecutive pair of corners (xᵢ, yᵢ) → (xᵢ₊₁, yᵢ₊₁), compute (xᵢ·yᵢ₊₁ − xᵢ₊₁·yᵢ) and add them up around the closed loop.`,
+        mathematicalConcept: 'Green\'s Theorem (Line Integral)',
+        formula: edgeLines.join('\n') || `Σ (xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) = ${Math.round(rawSignedSum)}`,
+        inputData: { edgeCount: vertices.length },
+        outputData: { signedSum: rawSignedSum },
+        visualData: imageUrl ? {
+          mode: 'boundary',
+          caption: `Tracing all ${vertices.length} edges clockwise/counter-clockwise around the shape`,
+          images: [{
+            url: imageUrl,
+            boundary: vertices,
+            showVertices: true,
+            strokeColor: '#0284c7',
+            fillColor: 'rgba(14, 165, 233, 0.20)',
+            label: 'Boundary Loop Integral',
+          }],
+        } : null,
+        explanation: 'Green\'s Theorem turns a 2D area calculation into a simple loop sum over the boundary edges.',
+      });
+
+      steps.push({
+        stepNumber: stepNumber++,
+        title: 'Step 4: Total Enclosed Pixel Area (A_px = ½ |Sum|)',
+        description: 'Take the absolute value of the edge sum and divide by 2 to get the exact enclosed area in square pixels.',
+        mathematicalConcept: 'Green\'s Theorem Area Formula',
+        formula: [
+          `Signed Sum = ${Math.round(rawSignedSum)}`,
+          `|Sum|      = ${Math.round(Math.abs(rawSignedSum))}`,
+          `A_px       = ½ × ${Math.round(Math.abs(rawSignedSum))} = ${pixelArea.toFixed(2)} px²`,
+        ].join('\n'),
+        inputData: { signedSum: rawSignedSum },
+        outputData: { pixelArea },
+        visualData: imageUrl ? {
+          mode: 'fill',
+          caption: `Shaded region inside the boundary = ${pixelArea.toFixed(0)} px²`,
+          images: [{
+            url: imageUrl,
+            boundary: vertices,
+            showVertices: false,
+            strokeColor: '#0284c7',
+            fillColor: 'rgba(14, 165, 233, 0.34)',
+            badge: `${pixelArea.toFixed(0)} px²`,
+            label: 'Enclosed Pixel Area',
+          }],
+        } : null,
+        explanation: 'Dividing |Sum| by 2 gives the exact pixel area inside your polygon.',
+      });
+
+      steps.push({
+        stepNumber: stepNumber++,
+        title: 'Step 5: Convert Pixel Area to Real-World Square Meters (m²)',
+        description: 'Multiply the pixel area by (meters per pixel)² to convert from px² to m².',
+        mathematicalConcept: 'Dimensional Scaling',
+        formula: [
+          `Area (m²) = A_px × (meters / pixel)²`,
+          `Area (m²) = ${pixelArea.toFixed(2)} × (${metersPerPixel.toFixed(6)})²`,
+          `Area (m²) = ${pixelArea.toFixed(2)} × ${areaScaleFactor.toExponential(4)} = ${converted.squareMeters.toFixed(4)} m²`,
+        ].join('\n'),
+        inputData: { pixelArea, metersPerPixel },
+        outputData: { squareMeters: converted.squareMeters },
+        visualData: imageUrl ? {
+          mode: 'result',
+          caption: `Final calculated region: ${converted.squareMeters.toFixed(4)} m²`,
+          images: [{
+            url: imageUrl,
+            boundary: vertices,
+            showVertices: false,
+            strokeColor: '#16a34a',
+            fillColor: 'rgba(34, 197, 94, 0.30)',
+            badge: `${converted.squareMeters.toFixed(2)} m²`,
+            label: 'Real-World Area (m²)',
+          }],
+        } : null,
+        explanation: 'Now the pixel area is converted into real square meters using your scale.',
+      });
+
+      steps.push({
+        stepNumber: stepNumber++,
+        title: 'Step 6: Unit Conversions (ft², acres, hectares, yd², km²)',
+        description: 'Convert square meters into all standard land measurement units.',
+        mathematicalConcept: 'Unit Conversion',
+        formula: [
+          `Square Meters     = ${converted.squareMeters.toFixed(4)} m²`,
+          `Square Feet       = ${converted.squareMeters.toFixed(4)} × 10.7639 = ${converted.squareFeet.toFixed(4)} ft²`,
+          `Acres             = ${converted.squareMeters.toFixed(4)} ÷ 4046.86 = ${converted.acres.toFixed(4)} ac`,
+          `Hectares          = ${converted.squareMeters.toFixed(4)} ÷ 10000   = ${converted.hectares.toFixed(4)} ha`,
+          `Square Yards      = ${converted.squareMeters.toFixed(4)} × 1.19599 = ${converted.squareYards.toFixed(4)} yd²`,
+          `Square Kilometers = ${converted.squareMeters.toFixed(4)} ÷ 1000000 = ${converted.squareKilometers.toFixed(6)} km²`,
+        ].join('\n'),
+        inputData: { squareMeters: converted.squareMeters },
+        outputData: converted,
+        visualData: imageUrl ? {
+          mode: 'result',
+          caption: `Final Result: ${converted.squareMeters.toFixed(2)} m² (${converted.acres.toFixed(4)} acres)`,
+          images: [{
+            url: imageUrl,
+            boundary: vertices,
+            showVertices: false,
+            strokeColor: '#16a34a',
+            fillColor: 'rgba(34, 197, 94, 0.28)',
+            badge: `${converted.acres.toFixed(4)} ac | ${converted.squareFeet.toFixed(1)} ft²`,
+            label: 'Final Converted Result',
+          }],
+        } : null,
+        explanation: 'Standard conversion factors give the final measurement in all units.',
+      });
+
+      return steps;
+    }
+
+    // Volume steps
+    const sections = inputData.sections || [];
+    const areas = inputData.areas || [];
+    const distances = inputData.distances || [];
+    const converted = this.convertVolume(result.volume);
 
     steps.push({
       stepNumber: stepNumber++,
-      title: 'Input Validation & Preprocessing',
-      description: `Received ${type} calculation request with ${method} method. Validating input data...`,
-      mathematicalConcept: 'Data Validation',
-      inputData: { ...inputData, note: 'Raw input data before processing' },
-      outputData: { validated: true },
-      explanation: 'Ensuring all required parameters are present and valid before mathematical computation.',
+      title: 'Step 1: Scale Calibration & Cross-Section Setup',
+      description: `Calibrated ${areas.length} cross-section photos using ${scale.knownLength || 1} ${scale.knownLengthUnit || 'm'} = ${scale.pixelLength || 100} px.`,
+      mathematicalConcept: 'Scale Calibration & Inputs',
+      formula: [
+        `Pixels per meter = ${pixelsPerMeter.toFixed(4)} px/m`,
+        `Meters per pixel = ${metersPerPixel.toFixed(6)} m/px`,
+        `Section distances: ${distances.map((d, i) => `L${i + 1} = ${d} m`).join(', ')}`,
+      ].join('\n'),
+      inputData: { sectionCount: areas.length, distances, scale },
+      outputData: { pixelsPerMeter, metersPerPixel },
+      visualData: sections.length > 0 ? {
+        mode: 'sections',
+        caption: `${sections.length} cross-section photographs in order`,
+        images: sections.map((sec, idx) => ({
+          url: sec.imageUrl,
+          label: `Section ${idx + 1}`,
+        })),
+      } : null,
+      explanation: 'Each photo represents a cross-sectional slice along the length of the 3D object or earthwork.',
     });
 
-    if (type === 'area') {
+    sections.forEach((sec, idx) => {
+      const pxArea = sec.area / areaScaleFactor;
       steps.push({
         stepNumber: stepNumber++,
-        title: 'Coordinate Extraction & Scaling',
-        description: 'Extracting boundary vertices from image processing and applying scale factor.',
-        mathematicalConcept: 'Coordinate Geometry & Scaling',
-        formula: 'x_real = x_pixel * scale_factor, y_real = y_pixel * scale_factor',
-        inputData: inputData.vertices ? { vertexCount: inputData.vertices.length } : {},
-        outputData: { scaled: true },
-        explanation: 'Converting pixel coordinates to real-world coordinates using the calibration scale.',
+        title: `Step ${stepNumber - 1}: Cross-Section ${idx + 1} Area (A${idx + 1}) via Green's Theorem`,
+        description: `Extracted ${sec.boundary?.length || 0} boundary points on Section ${idx + 1} and computed its area.`,
+        mathematicalConcept: 'Green\'s Theorem (2D Slice Area)',
+        formula: [
+          `Boundary points    = ${sec.boundary?.length || 0} vertices`,
+          `Pixel area (A_px)  = ½ |Σ(xᵢyᵢ₊₁ − xᵢ₊₁yᵢ)| = ${pxArea.toFixed(2)} px²`,
+          `Real area (A${idx + 1})     = ${pxArea.toFixed(2)} × (${metersPerPixel.toFixed(6)})² = ${sec.area.toFixed(4)} m²`,
+        ].join('\n'),
+        inputData: { section: idx + 1, vertexCount: sec.boundary?.length || 0 },
+        outputData: { areaSqMeters: sec.area },
+        visualData: {
+          mode: 'section-area',
+          caption: `Highlighted area on Section ${idx + 1}: A${idx + 1} = ${sec.area.toFixed(4)} m²`,
+          images: [{
+            url: sec.imageUrl,
+            boundary: sec.boundary,
+            showVertices: (sec.boundary?.length || 0) <= 25,
+            strokeColor: '#0ea5e9',
+            fillColor: 'rgba(14, 165, 233, 0.30)',
+            badge: `A${idx + 1} = ${sec.area.toFixed(4)} m²`,
+            label: `Section ${idx + 1} Cross-Section`,
+          }],
+        },
+        explanation: `Green's Theorem calculates the exact 2D area of Section ${idx + 1} before integrating along the length.`,
       });
+    });
 
-      if (method === 'greens-theorem' && Array.isArray(result.steps)) {
-        steps.push(...result.steps.map((s, i) => ({
+    if (Array.isArray(result.steps)) {
+      result.steps.forEach((s, idx) => {
+        const sec1 = sections[idx];
+        const sec2 = sections[idx + 1];
+
+        if (sections.length === 1) {
+          steps.push({
+            stepNumber: stepNumber++,
+            title: `Step ${stepNumber - 1}: Extrusion Volume (V = A1 × Depth)`,
+            description: `Multiply the cross-section area A1 = ${s.A1.toFixed(4)} m² by the depth/height L = ${s.L} m.`,
+            mathematicalConcept: 'Uniform Cross-Section Volume (V = A × L)',
+            formula: [
+              `Given: A1 = ${s.A1.toFixed(4)} m²,  Depth/Height L = ${s.L} m`,
+              `V = A1 × L = ${s.A1.toFixed(4)} × ${s.L} = ${s.V.toFixed(4)} m³`,
+            ].join('\n'),
+            inputData: { A1: s.A1, L: s.L },
+            outputData: { V: s.V },
+            visualData: sec1 ? {
+              mode: 'result',
+              caption: `Single cross-section A1 = ${s.A1.toFixed(4)} m² extruded by ${s.L} m  →  V = ${s.V.toFixed(4)} m³`,
+              images: [{
+                url: sec1.imageUrl,
+                boundary: sec1.boundary,
+                strokeColor: '#16a34a',
+                fillColor: 'rgba(34, 197, 94, 0.28)',
+                badge: `V = ${s.V.toFixed(4)} m³`,
+                label: `Cross-Section (Depth = ${s.L} m)`,
+              }],
+            } : null,
+            explanation: 'For a uniform shape captured in a single cross-section image, volume equals cross-sectional area multiplied by depth/thickness.',
+          });
+          return;
+        }
+
+        const pairImages = [];
+        if (sec1) {
+          pairImages.push({
+            url: sec1.imageUrl,
+            boundary: sec1.boundary,
+            strokeColor: '#0ea5e9',
+            fillColor: 'rgba(14, 165, 233, 0.28)',
+            badge: `A${s.section} = ${s.A1.toFixed(4)} m²`,
+            label: `Section ${s.section}`,
+          });
+        }
+        if (sec2) {
+          pairImages.push({
+            url: sec2.imageUrl,
+            boundary: sec2.boundary,
+            strokeColor: '#8b5cf6',
+            fillColor: 'rgba(139, 92, 246, 0.28)',
+            badge: `A${s.section + 1} = ${s.A2.toFixed(4)} m²`,
+            label: `Section ${s.section + 1}`,
+          });
+        }
+
+        const detailedFormula = method === 'prismoidal'
+          ? [
+              `Given: A${s.section} = ${s.A1.toFixed(4)} m²,  A${s.section + 1} = ${s.A2.toFixed(4)} m²,  Distance L = ${s.L} m`,
+              `Geometric Mean Term: 4√(A${s.section}×A${s.section + 1}) = 4 × √(${(s.A1 * s.A2).toFixed(4)}) = ${(4 * Math.sqrt(s.A1 * s.A2)).toFixed(4)}`,
+              `V${s.section} = (${s.L} / 6) × (${s.A1.toFixed(4)} + ${(4 * Math.sqrt(s.A1 * s.A2)).toFixed(4)} + ${s.A2.toFixed(4)}) = ${s.V.toFixed(4)} m³`,
+            ].join('\n')
+          : [
+              `Given: A${s.section} = ${s.A1.toFixed(4)} m²,  A${s.section + 1} = ${s.A2.toFixed(4)} m²,  Distance L = ${s.L} m`,
+              `Average Area = (${s.A1.toFixed(4)} + ${s.A2.toFixed(4)}) / 2 = ${((s.A1 + s.A2) / 2).toFixed(4)} m²`,
+              `V${s.section} = ${s.L} × ${((s.A1 + s.A2) / 2).toFixed(4)} = ${s.V.toFixed(4)} m³`,
+            ].join('\n');
+
+        steps.push({
           stepNumber: stepNumber++,
-          title: `Green's Theorem - Vertex Pair ${i + 1}`,
-          description: s.formula,
-          mathematicalConcept: 'Green\'s Theorem (Vector Calculus)',
-          formula: s.formula,
-          inputData: { vertexI: s.vertexI, vertexJ: s.vertexJ },
-          outputData: { term: s.term, runningSum: s.runningSum },
-          explanation: 'Computing the line integral term for each edge of the polygon boundary.',
-        })));
-      }
-    } else if (type === 'volume') {
-      steps.push({
-        stepNumber: stepNumber++,
-        title: 'Cross-Sectional Area Calculation',
-        description: 'Computing area for each cross-section using Green\'s Theorem.',
-        mathematicalConcept: 'Green\'s Theorem & Area Integration',
-        inputData: { sectionCount: inputData.areas?.length },
-        outputData: { areas: inputData.areas },
-        explanation: 'Each cross-section is treated as a 2D polygon whose area is computed using Green\'s Theorem.',
-      });
-
-      steps.push({
-        stepNumber: stepNumber++,
-        title: `Volume Integration (${method === 'prismoidal' ? 'Prismoidal Formula' : 'Trapezoidal Rule'})`,
-        description: `Integrating cross-sectional areas along the length using ${method}.`,
-        mathematicalConcept: 'Numerical Integration (Volume)',
-        formula: method === 'prismoidal'
-          ? 'V = Σ (L/6) * (A₁ + 4√(A₁A₂) + A₂)'
-          : 'V = Σ L * (A₁ + A₂) / 2',
-        inputData: { areas: inputData.areas, distances: inputData.distances },
-        outputData: { volume: result.volume },
-        explanation: method === 'prismoidal'
-          ? 'The prismoidal formula provides exact volume for solids with quadratically varying cross-sections.'
-          : 'The trapezoidal rule approximates volume by treating each section as a prism with linearly varying area.',
+          title: `Step ${stepNumber - 1}: Interval ${s.section} Volume (Section ${s.section} → Section ${s.section + 1})`,
+          description: `Integrate between Section ${s.section} and Section ${s.section + 1} separated by L = ${s.L} m using the ${method === 'prismoidal' ? 'Prismoidal Formula' : 'Trapezoidal Rule'}.`,
+          mathematicalConcept: method === 'prismoidal' ? 'Prismoidal Formula' : 'Trapezoidal Rule',
+          formula: detailedFormula,
+          inputData: { A1: s.A1, A2: s.A2, L: s.L },
+          outputData: { V: s.V },
+          visualData: pairImages.length > 0 ? {
+            mode: 'pair',
+            caption: `Distance L${s.section} = ${s.L} m between Section ${s.section} and ${s.section + 1}  →  Interval Volume V${s.section} = ${s.V.toFixed(4)} m³`,
+            images: pairImages,
+          } : null,
+          explanation: method === 'prismoidal'
+            ? 'The Prismoidal Formula models curved transitions between two cross-sections using 4√(A₁A₂).'
+            : 'The Trapezoidal Rule averages the two end areas and multiplies by the distance L.',
+        });
       });
     }
 
+    const intervalSumExpr = Array.isArray(result.steps) && result.steps.length > 0
+      ? result.steps.map((s) => `${s.V.toFixed(4)}`).join(' + ') + ` = ${converted.cubicMeters.toFixed(4)} m³`
+      : `${converted.cubicMeters.toFixed(4)} m³`;
+
     steps.push({
       stepNumber: stepNumber++,
-      title: 'Unit Conversion & Final Result',
-      description: `Converting result to multiple units and computing confidence.`,
-      mathematicalConcept: 'Dimensional Analysis & Unit Conversion',
-      inputData: { rawValue: type === 'area' ? result.area : result.volume },
-      outputData: type === 'area' ? this.convertArea(result.area) : this.convertVolume(result.volume),
-      explanation: 'Applying standard conversion factors to present results in multiple unit systems.',
+      title: `Step ${stepNumber - 1}: Total Volume & Unit Conversions`,
+      description: 'Sum all interval volumes and convert cubic meters into ft³, yd³, liters, and gallons.',
+      mathematicalConcept: 'Summation & Unit Conversion',
+      formula: [
+        `Total Volume = ${intervalSumExpr}`,
+        `Cubic Feet   = ${converted.cubicMeters.toFixed(4)} × 35.3147 = ${converted.cubicFeet.toFixed(4)} ft³`,
+        `Cubic Yards  = ${converted.cubicMeters.toFixed(4)} × 1.30795 = ${converted.cubicYards.toFixed(4)} yd³`,
+        `Liters       = ${converted.cubicMeters.toFixed(4)} × 1000    = ${converted.liters.toFixed(2)} L`,
+        `US Gallons   = ${converted.cubicMeters.toFixed(4)} × 264.172 = ${converted.gallonsUS.toFixed(2)} gal`,
+      ].join('\n'),
+      inputData: { rawValue: result.volume },
+      outputData: converted,
+      visualData: sections.length > 0 ? {
+        mode: 'result',
+        caption: `Total integrated volume across ${sections.length} sections = ${converted.cubicMeters.toFixed(4)} m³`,
+        images: sections.map((sec, idx) => ({
+          url: sec.imageUrl,
+          boundary: sec.boundary,
+          strokeColor: '#16a34a',
+          fillColor: 'rgba(34, 197, 94, 0.25)',
+          badge: `A${idx + 1} = ${sec.area.toFixed(4)} m²`,
+          label: `Section ${idx + 1}`,
+        })),
+      } : null,
+      explanation: 'All section interval volumes are added together and converted to standard volume units.',
     });
 
     return steps;

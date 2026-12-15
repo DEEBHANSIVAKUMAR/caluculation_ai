@@ -219,7 +219,7 @@ export default function ProjectDetail() {
                   type={project.type}
                   steps={calculationSteps}
                   showSteps={showSteps}
-                  onToggleSteps={setShowSteps}
+                  onToggleSteps={() => setShowSteps(prev => !prev)}
                 />
               </CardBody>
             </Card>

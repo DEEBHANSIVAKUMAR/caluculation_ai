@@ -16,6 +16,7 @@ import clsx from 'clsx';
 import ImageAnnotation from '../components/area/ImageAnnotation';
 import CalculationSteps from '../components/education/CalculationSteps';
 import ResultDisplay from '../components/common/ResultDisplay';
+import CameraCapture from '../components/common/CameraCapture';
 import { getImageUrl } from '../services/api';
 
 const projectSchema = z.object({
@@ -80,22 +81,45 @@ export default function VolumeCalculator() {
     try {
       setProcessing(true);
       const images = await uploadImages(projectId, files);
-      setUploadedImages(prev => {
-        const updated = [...prev, ...images];
-        if (updated.length >= 2) {
-          setCurrentStep(2);
-        }
-        return updated;
-      });
+      setUploadedImages(prev => [...prev, ...images]);
       if (images.length > 0) {
         setSelectedImageIds(prev => [...prev, ...images.map(img => img._id)]);
       }
-      toast.success(`${images.length} image(s) uploaded`);
+      toast.success(`${images.length} image(s) uploaded — click Next or add more`);
     } catch (error) {
       toast.error('Failed to upload images');
     } finally {
       setProcessing(false);
     }
+  };
+
+  const handleProcessSingleManual = async (imageId, manualBoundary) => {
+    if (!projectId || !imageId) return;
+    setProcessing(true);
+    try {
+      const result = await processImage(projectId, imageId, {
+        promptType: 'manual',
+        boundary: manualBoundary,
+      });
+      const updated = { ...boundariesData, [imageId]: result };
+      setBoundariesData(updated);
+      toast.success('Section border saved!');
+      if (selectedImageIds.every(id => updated[id])) {
+        setCurrentStep(4);
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.error || error.response?.data?.message || 'Failed to save border');
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const handleResetBoundary = (imageId) => {
+    setBoundariesData(prev => {
+      const copy = { ...prev };
+      delete copy[imageId];
+      return copy;
+    });
   };
 
   const handleProcessAllImages = async () => {
@@ -118,12 +142,13 @@ export default function VolumeCalculator() {
   };
 
   const handleCalculate = async () => {
-    if (!projectId || selectedImageIds.length < 2) return;
+    if (!projectId || selectedImageIds.length < 1) return;
     setCalculating(true);
     try {
       const result = await calculateVolume(projectId, selectedImageIds, method, scaleReference, distances);
       setCalculationResult(result);
       setCalculationSteps(result.steps || []);
+      setShowSteps(true);
       toast.success('Volume calculated successfully!');
     } catch (error) {
       toast.error('Failed to calculate volume');
@@ -168,19 +193,22 @@ export default function VolumeCalculator() {
   const canProceed = () => {
     switch (currentStep) {
       case 0: return title.trim().length > 0;
-      case 1: return uploadedImages.length >= 2;
+      case 1: return uploadedImages.length >= 1;
       case 2: return scaleReference.knownLength > 0 && scaleReference.pixelLength > 0;
-      case 3: return selectedImageIds.every(id => boundariesData[id]);
-      case 4: return distances.length === selectedImageIds.length - 1 && distances.every(d => d > 0);
-      case 5: return selectedImageIds.length >= 2 && boundariesData[selectedImageIds[0]];
+      case 3: return selectedImageIds.length >= 1 && selectedImageIds.every(id => boundariesData[id]);
+      case 4: {
+        const required = Math.max(1, selectedImageIds.length - 1);
+        return distances.length === required && distances.every(d => d > 0);
+      }
+      case 5: return selectedImageIds.length >= 1 && boundariesData[selectedImageIds[0]];
       default: return false;
     }
   };
 
   useEffect(() => {
-    if (selectedImageIds.length >= 2 && currentStep === 4) {
+    if (selectedImageIds.length >= 1 && currentStep === 4) {
       setDistances(prev => {
-        const required = selectedImageIds.length - 1;
+        const required = Math.max(1, selectedImageIds.length - 1);
         if (prev.length === required) return prev;
         const newDistances = [...prev];
         while (newDistances.length < required) newDistances.push(1);
@@ -268,11 +296,13 @@ export default function VolumeCalculator() {
                 images={uploadedImages.filter(img => selectedImageIds.includes(img._id))}
                 boundariesData={boundariesData}
                 onDetectAll={handleProcessAllImages}
+                onSaveManual={handleProcessSingleManual}
+                onResetBoundary={handleResetBoundary}
                 processing={processing}
               />
             )}
 
-            {currentStep === 4 && selectedImageIds.length >= 2 && (
+            {currentStep === 4 && selectedImageIds.length >= 1 && (
               <DistancesStep
                 images={uploadedImages.filter(img => selectedImageIds.includes(img._id))}
                 boundariesData={boundariesData}
@@ -355,8 +385,8 @@ function ProjectDetailsForm({ onSubmit, register, errors, handleSubmit }) {
           Volume Estimation Requirements
         </h4>
         <ul className="text-sm text-secondary-700 space-y-1 list-disc list-inside">
-          <li>Minimum 2 cross-section photographs</li>
-          <li>Photos taken at known distances along the length</li>
+          <li>1 or more cross-section photographs (or live camera capture)</li>
+          <li>Depth/height (for 1 image) or distances between sections (for 2+ images)</li>
           <li>Consistent scale reference across all images</li>
           <li>Clear visibility of cross-section boundaries</li>
         </ul>
@@ -377,18 +407,20 @@ function ImageUploadStep({ uploadedImages, selectedImageIds, setSelectedImageIds
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-secondary-900 mb-4">Upload Cross-Section Photographs</h2>
+        <h2 className="text-lg font-semibold text-secondary-900 mb-4">Upload or Capture Cross-Section Photographs</h2>
         <p className="text-secondary-600 mb-4">
-          Upload photographs of each cross-section along the length. Minimum 2 images required.
-          Ensure consistent lighting and angle for best results.
+          Upload 1 or more cross-section photos, or capture in real time using your camera.
         </p>
-        <Dropzone onFilesChange={onFilesChange} disabled={processing} multiple maxFiles={20} />
+        <div className="space-y-4">
+          <Dropzone onFilesChange={onFilesChange} disabled={processing} multiple maxFiles={20} />
+          <CameraCapture onCapture={onFilesChange} disabled={processing} />
+        </div>
       </div>
 
       {uploadedImages.length > 0 && (
         <div>
           <h3 className="text-md font-medium text-secondary-900 mb-3">
-            Select cross-sections ({selectedImageIds.length} selected, minimum 2)
+            Select cross-sections ({selectedImageIds.length} selected, minimum 1)
           </h3>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {uploadedImages.map((image, index) => (
@@ -509,38 +541,58 @@ function CalibrationStep({ imageUrl, scaleReference, setScaleReference, calibrat
   );
 }
 
-function BoundaryDetectionStep({ images, boundariesData, onDetectAll, processing }) {
+function BoundaryDetectionStep({ images, boundariesData, onDetectAll, onSaveManual, onResetBoundary, processing }) {
+  const [detectMode, setDetectMode] = useState('manual');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [drawPointsByImage, setDrawPointsByImage] = useState({});
+
   const allDetected = images.every(img => boundariesData[img._id]);
+  const activeImage = images[activeIndex] || images[0];
+  const activePoints = activeImage ? (drawPointsByImage[activeImage._id] || []) : [];
+  const activeSaved = activeImage ? boundariesData[activeImage._id] : null;
 
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-secondary-900 mb-4">Detect Boundaries</h2>
+        <h2 className="text-lg font-semibold text-secondary-900 mb-2">Mark or Detect Cross-Section Boundaries</h2>
         <p className="text-secondary-600 mb-4">
-          AI will detect the boundary of each cross-section. All images use the same calibrated scale.
+          Mark the boundary for each cross-section manually (n points) or use AI to detect all boundaries automatically.
         </p>
       </div>
 
       <Card className="p-4">
         {allDetected ? (
           <div className="space-y-4">
-            <div className="flex items-center gap-3 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
               <Badge variant="success" className="flex items-center gap-1">
                 <CheckCircle className="w-3 h-3" />
-                All Boundaries Detected
+                All Boundaries Ready
               </Badge>
             </div>
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {images.map((image) => {
+              {images.map((image, idx) => {
                 const boundary = boundariesData[image._id];
                 return (
                   <div key={image._id} className="border border-secondary-200 rounded-lg overflow-hidden">
                     <img src={getImageUrl(image.url)} alt="" className="w-full h-32 object-cover" />
-                    <div className="p-3">
-                      <p className="font-medium text-sm text-secondary-900">Section {images.indexOf(image) + 1}</p>
-                      <p className="text-xs text-secondary-500">
-                        {boundary?.boundaries?.length || 0} boundary(s) detected
-                      </p>
+                    <div className="p-3 flex items-center justify-between gap-2">
+                      <div>
+                        <p className="font-medium text-sm text-secondary-900">Section {idx + 1}</p>
+                        <p className="text-xs text-secondary-500">
+                          {boundary?.best_boundary?.length || boundary?.boundaries?.[0]?.length || 0} points
+                        </p>
+                      </div>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setDetectMode('manual');
+                          setActiveIndex(idx);
+                          onResetBoundary(image._id);
+                        }}
+                      >
+                        Re-mark
+                      </Button>
                     </div>
                   </div>
                 );
@@ -548,14 +600,120 @@ function BoundaryDetectionStep({ images, boundariesData, onDetectAll, processing
             </div>
           </div>
         ) : (
-          <div className="text-center py-8">
-            <Brain className="w-12 h-12 text-secondary-300 mx-auto mb-4" />
-            <p className="text-secondary-600 mb-4">
-              {images.length} cross-section(s) ready for boundary detection
-            </p>
-            <Button onClick={onDetectAll} disabled={processing} leftIcon={<Brain className="w-4 h-4" />} size="lg">
-              {processing ? 'Detecting...' : 'Detect All Boundaries with AI'}
-            </Button>
+          <div className="space-y-4">
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant={detectMode === 'manual' ? 'primary' : 'outline'}
+                size="sm"
+                onClick={() => setDetectMode('manual')}
+              >
+                Mark Borders Manually (n points)
+              </Button>
+              <Button
+                variant={detectMode === 'ai' ? 'primary' : 'outline'}
+                size="sm"
+                leftIcon={<Brain className="w-4 h-4" />}
+                onClick={() => setDetectMode('ai')}
+              >
+                Auto Detect All with AI
+              </Button>
+            </div>
+
+            {detectMode === 'manual' && activeImage ? (
+              <div className="space-y-4">
+                <div className="flex flex-wrap gap-2">
+                  {images.map((img, idx) => {
+                    const isDone = !!boundariesData[img._id];
+                    return (
+                      <Button
+                        key={img._id}
+                        variant={activeIndex === idx ? 'primary' : isDone ? 'secondary' : 'outline'}
+                        size="sm"
+                        onClick={() => setActiveIndex(idx)}
+                      >
+                        Section {idx + 1} {isDone ? '✓' : ''}
+                      </Button>
+                    );
+                  })}
+                </div>
+
+                {activeSaved ? (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <Badge variant="success">Section {activeIndex + 1} Border Saved ({activeSaved.best_boundary?.length || 0} pts)</Badge>
+                      <Button variant="outline" size="sm" onClick={() => onResetBoundary(activeImage._id)}>
+                        Re-mark Section {activeIndex + 1}
+                      </Button>
+                    </div>
+                    <ImageAnnotation
+                      key={`${activeImage._id}-view`}
+                      imageUrl={activeImage.url}
+                      mode="view"
+                      boundaries={activeSaved.best_boundary ? [activeSaved.best_boundary] : activeSaved.boundaries}
+                    />
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <ImageAnnotation
+                      key={`${activeImage._id}-draw`}
+                      imageUrl={activeImage.url}
+                      mode="draw"
+                      drawPoints={activePoints}
+                      onDrawPointsChange={(pts) =>
+                        setDrawPointsByImage(prev => ({ ...prev, [activeImage._id]: pts }))
+                      }
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setDrawPointsByImage(prev => ({
+                              ...prev,
+                              [activeImage._id]: (prev[activeImage._id] || []).slice(0, -1),
+                            }))
+                          }
+                          disabled={activePoints.length === 0 || processing}
+                        >
+                          Undo Point
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            setDrawPointsByImage(prev => ({ ...prev, [activeImage._id]: [] }))
+                          }
+                          disabled={activePoints.length === 0 || processing}
+                        >
+                          Clear
+                        </Button>
+                      </div>
+                      <Button
+                        onClick={async () => {
+                          await onSaveManual(activeImage._id, activePoints);
+                          const nextUnmarked = images.findIndex((im, i) => i !== activeIndex && !boundariesData[im._id]);
+                          if (nextUnmarked !== -1) setActiveIndex(nextUnmarked);
+                        }}
+                        disabled={activePoints.length < 3 || processing}
+                      >
+                        {processing ? 'Saving...' : `Save Section ${activeIndex + 1} Border (${activePoints.length} pts)`}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="text-center py-8">
+                <Brain className="w-12 h-12 text-secondary-300 mx-auto mb-4" />
+                <p className="text-secondary-600 mb-4">
+                  {images.length} cross-section(s) ready for boundary detection
+                </p>
+                <Button onClick={onDetectAll} disabled={processing} leftIcon={<Brain className="w-4 h-4" />} size="lg">
+                  {processing ? 'Detecting...' : 'Detect All Boundaries with AI'}
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Card>
@@ -564,39 +722,68 @@ function BoundaryDetectionStep({ images, boundariesData, onDetectAll, processing
 }
 
 function DistancesStep({ images, boundariesData, distances, updateDistance }) {
+  const isSingle = images.length === 1;
+
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold text-secondary-900 mb-4">Enter Section Distances</h2>
+        <h2 className="text-lg font-semibold text-secondary-900 mb-4">
+          {isSingle ? 'Enter Depth / Height' : 'Enter Section Distances'}
+        </h2>
         <p className="text-secondary-600 mb-4">
-          Specify the distance between consecutive cross-sections. These distances are used for numerical integration.
+          {isSingle
+            ? 'Specify the depth, thickness, or height of this cross-section (Volume = Area × Depth).'
+            : 'Specify the distance between consecutive cross-sections. These distances are used for numerical integration.'}
         </p>
       </div>
 
       <Card className="p-4">
         <div className="space-y-4">
-          {images.slice(0, -1).map((image, index) => (
-            <div key={index} className="flex items-center gap-4 p-4 bg-secondary-50 rounded-lg">
+          {isSingle ? (
+            <div className="flex items-center gap-4 p-4 bg-secondary-50 rounded-lg">
               <div className="w-16 h-16 rounded-lg overflow-hidden bg-secondary-100 flex-shrink-0">
-                <img src={getImageUrl(image.url)} alt="" className="w-full h-full object-cover" />
+                <img src={getImageUrl(images[0].url)} alt="" className="w-full h-full object-cover" />
               </div>
               <div className="flex-1">
-                <p className="font-medium text-secondary-900">Section {index + 1} → Section {index + 2}</p>
-                <p className="text-sm text-secondary-500">Distance between cross-sections</p>
+                <p className="font-medium text-secondary-900">Cross-Section Depth / Height (L)</p>
+                <p className="text-sm text-secondary-500">Extrusion depth perpendicular to the image</p>
               </div>
               <div className="flex items-center gap-2">
                 <Input
                   type="number"
                   step="0.01"
                   min="0.01"
-                  value={distances[index] || ''}
-                  onChange={(e) => updateDistance(index, e.target.value)}
+                  value={distances[0] || ''}
+                  onChange={(e) => updateDistance(0, e.target.value)}
                   className="w-32"
                 />
                 <span className="text-secondary-500">meters</span>
               </div>
             </div>
-          ))}
+          ) : (
+            images.slice(0, -1).map((image, index) => (
+              <div key={index} className="flex items-center gap-4 p-4 bg-secondary-50 rounded-lg">
+                <div className="w-16 h-16 rounded-lg overflow-hidden bg-secondary-100 flex-shrink-0">
+                  <img src={getImageUrl(image.url)} alt="" className="w-full h-full object-cover" />
+                </div>
+                <div className="flex-1">
+                  <p className="font-medium text-secondary-900">Section {index + 1} → Section {index + 2}</p>
+                  <p className="text-sm text-secondary-500">Distance between cross-sections</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={distances[index] || ''}
+                    onChange={(e) => updateDistance(index, e.target.value)}
+                    className="w-32"
+                  />
+                  <span className="text-secondary-500">meters</span>
+                </div>
+              </div>
+            ))
+          )}
         </div>
 
         <div className="mt-4 p-4 bg-primary-50 border border-primary-200 rounded-lg">
@@ -659,7 +846,7 @@ function CalculationStep({ boundariesData, selectedImageIds, scaleReference, met
             type="volume"
             steps={steps}
             showSteps={showSteps}
-            onToggleSteps={setShowSteps}
+            onToggleSteps={() => setShowSteps(prev => !prev)}
           />
         ) : (
           <div className="text-center py-8">
