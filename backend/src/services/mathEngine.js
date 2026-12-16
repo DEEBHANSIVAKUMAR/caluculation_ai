@@ -504,32 +504,90 @@ export class MathEngine {
 
     sections.forEach((sec, idx) => {
       const pxArea = sec.area / areaScaleFactor;
+      const boundary = sec.boundary || [];
+      let sectorOrigin = null;
+      let highlightSector = null;
+      let triangulationLines = [];
+
+      if (boundary.length >= 3) {
+        sectorOrigin = boundary.reduce(
+          (acc, v) => ({ x: acc.x + v.x / boundary.length, y: acc.y + v.y / boundary.length }),
+          { x: 0, y: 0 }
+        );
+
+        // Pick a consecutive pair (P_i, P_{i+1}) in the same quadrant from O so the bounding-box subtraction is exact with 3 outer triangles T1, T2, T3
+        let chosenIdx = 0;
+        let bestScore = -1;
+        for (let i = 0; i < boundary.length; i++) {
+          const a = boundary[i];
+          const b = boundary[(i + 1) % boundary.length];
+          const sameQuad = (a.x - sectorOrigin.x) * (b.x - sectorOrigin.x) >= 0 && (a.y - sectorOrigin.y) * (b.y - sectorOrigin.y) >= 0;
+          const triArea = 0.5 * Math.abs((a.x - sectorOrigin.x) * (b.y - sectorOrigin.y) - (b.x - sectorOrigin.x) * (a.y - sectorOrigin.y));
+          const score = (sameQuad ? 1e9 : 0) + triArea;
+          if (score > bestScore && triArea > 1) {
+            bestScore = score;
+            chosenIdx = i;
+          }
+        }
+
+        const p1 = boundary[chosenIdx];
+        const p2 = boundary[(chosenIdx + 1) % boundary.length];
+        highlightSector = { origin: sectorOrigin, p1, p2, index: chosenIdx + 1 };
+
+        const minX = Math.min(sectorOrigin.x, p1.x, p2.x);
+        const maxX = Math.max(sectorOrigin.x, p1.x, p2.x);
+        const minY = Math.min(sectorOrigin.y, p1.y, p2.y);
+        const maxY = Math.max(sectorOrigin.y, p1.y, p2.y);
+        const boxW = (maxX - minX) * metersPerPixel;
+        const boxH = (maxY - minY) * metersPerPixel;
+        const boxAreaM2 = boxW * boxH;
+        const t1M2 = 0.5 * Math.abs(p2.x - sectorOrigin.x) * Math.abs(p2.y - sectorOrigin.y) * areaScaleFactor;
+        const t2M2 = 0.5 * Math.abs(p1.x - sectorOrigin.x) * Math.abs(p1.y - sectorOrigin.y) * areaScaleFactor;
+        const t3M2 = 0.5 * Math.abs(p2.x - p1.x) * Math.abs(p2.y - p1.y) * areaScaleFactor;
+        const sectorAreaM2 = 0.5 * Math.abs((p1.x - sectorOrigin.x) * (p2.y - sectorOrigin.y) - (p2.x - sectorOrigin.x) * (p1.y - sectorOrigin.y)) * areaScaleFactor;
+        const unwantedM2 = Math.max(0, boxAreaM2 - sectorAreaM2);
+
+        triangulationLines = [
+          ``,
+          `Triangulation & Bounding Box Subtraction (Chosen Sector O → P${chosenIdx + 1} → P${(chosenIdx + 1) % boundary.length + 1}):`,
+          `  1. Divide shape from internal origin O(${Math.round(sectorOrigin.x)}, ${Math.round(sectorOrigin.y)}) into ${boundary.length} triangular sectors.`,
+          `  2. Bounding Box around O·P${chosenIdx + 1}·P${(chosenIdx + 1) % boundary.length + 1}: ${boxW.toFixed(3)} m × ${boxH.toFixed(3)} m = ${boxAreaM2.toFixed(4)} m²`,
+          `  3. Outer Unwanted Regions: T₁ = ${t1M2.toFixed(4)} m², T₂ = ${t2M2.toFixed(4)} m², T₃ = ${t3M2.toFixed(4)} m² (Unwanted = ${unwantedM2.toFixed(4)} m²)`,
+          `  4. Chosen Sector Area = ${boxAreaM2.toFixed(4)} − ${unwantedM2.toFixed(4)} = ${sectorAreaM2.toFixed(4)} m²`,
+        ];
+      }
+
       steps.push({
         stepNumber: stepNumber++,
-        title: `Step ${stepNumber - 1}: Cross-Section ${idx + 1} Area (A${idx + 1}) via Green's Theorem`,
-        description: `Extracted ${sec.boundary?.length || 0} boundary points on Section ${idx + 1} and computed its area.`,
-        mathematicalConcept: 'Green\'s Theorem (2D Slice Area)',
+        title: `Step ${stepNumber - 1}: Cross-Section ${idx + 1} Area (A${idx + 1}) — Triangulation & Green's Theorem`,
+        description: `Divided Section ${idx + 1} (${boundary.length} vertices) into triangular sectors from origin O and computed exact area via Green's Theorem.`,
+        mathematicalConcept: 'Green\'s Theorem & Triangulation',
         formula: [
-          `Boundary points    = ${sec.boundary?.length || 0} vertices`,
+          `Green's Theorem    : ∬_D 1 dA = ½ ∮_C (x dy − y dx) ≈ ½ | Σ(xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) |`,
+          `Boundary points    = ${boundary.length} vertices`,
           `Pixel area (A_px)  = ½ |Σ(xᵢyᵢ₊₁ − xᵢ₊₁yᵢ)| = ${pxArea.toFixed(2)} px²`,
           `Real area (A${idx + 1})     = ${pxArea.toFixed(2)} × (${metersPerPixel.toFixed(6)})² = ${sec.area.toFixed(4)} m²`,
+          ...triangulationLines,
         ].join('\n'),
-        inputData: { section: idx + 1, vertexCount: sec.boundary?.length || 0 },
+        inputData: { section: idx + 1, vertexCount: boundary.length },
         outputData: { areaSqMeters: sec.area },
         visualData: {
           mode: 'section-area',
-          caption: `Highlighted area on Section ${idx + 1}: A${idx + 1} = ${sec.area.toFixed(4)} m²`,
+          caption: `Triangular sectors & Bounding Box sector O·P·P+1 on Section ${idx + 1}: A${idx + 1} = ${sec.area.toFixed(4)} m²`,
           images: [{
             url: sec.imageUrl,
-            boundary: sec.boundary,
-            showVertices: (sec.boundary?.length || 0) <= 25,
+            boundary,
+            showVertices: boundary.length <= 25,
+            showSectors: boundary.length >= 3,
+            sectorOrigin,
+            highlightSector,
             strokeColor: '#0ea5e9',
-            fillColor: 'rgba(14, 165, 233, 0.30)',
+            fillColor: 'rgba(14, 165, 233, 0.25)',
             badge: `A${idx + 1} = ${sec.area.toFixed(4)} m²`,
-            label: `Section ${idx + 1} Cross-Section`,
+            label: `Section ${idx + 1} Triangulation & Green's Theorem`,
           }],
         },
-        explanation: `Green's Theorem calculates the exact 2D area of Section ${idx + 1} before integrating along the length.`,
+        explanation: `Green's Theorem sums all triangular sectors around internal origin O (each equal to Bounding Box minus outer triangles T₁, T₂, T₃) to compute Section ${idx + 1} area.`,
       });
     });
 

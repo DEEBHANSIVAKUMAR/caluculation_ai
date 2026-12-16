@@ -49,8 +49,21 @@ function renderVisualItemHtml(item, dims) {
       const lines = boundary.map((v) =>
         `<line x1="${origin.x}" y1="${origin.y}" x2="${v.x}" y2="${v.y}" stroke="#f59e0b" stroke-width="${maxDim * 0.0025}" stroke-dasharray="${maxDim * 0.01},${maxDim * 0.007}" opacity="0.9" />`
       ).join('');
+      let highlightHtml = '';
+      if (item.highlightSector) {
+        const { origin: o, p1, p2 } = item.highlightSector;
+        const minX = Math.min(o.x, p1.x, p2.x);
+        const maxX = Math.max(o.x, p1.x, p2.x);
+        const minY = Math.min(o.y, p1.y, p2.y);
+        const maxY = Math.max(o.y, p1.y, p2.y);
+        highlightHtml = `
+          <rect x="${minX}" y="${minY}" width="${maxX - minX}" height="${maxY - minY}" fill="rgba(249, 115, 22, 0.22)" stroke="#1e3a8a" stroke-width="${maxDim * 0.0035}" />
+          <polygon points="${o.x},${o.y} ${p1.x},${p1.y} ${p2.x},${p2.y}" fill="rgba(20, 184, 166, 0.60)" stroke="#0f766e" stroke-width="${maxDim * 0.004}" />
+        `;
+      }
       sectorsHtml = `
         ${lines}
+        ${highlightHtml}
         <circle cx="${origin.x}" cy="${origin.y}" r="${maxDim * 0.009}" fill="#f59e0b" stroke="#ffffff" stroke-width="${maxDim * 0.0025}" />
         <text x="${origin.x}" y="${origin.y - maxDim * 0.015}" text-anchor="middle" fill="#ffffff" stroke="#92400e" stroke-width="${maxDim * 0.003}" paint-order="stroke" font-size="${maxDim * 0.024}" font-weight="bold">O</text>
       `;

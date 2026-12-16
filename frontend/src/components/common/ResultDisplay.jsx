@@ -74,6 +74,32 @@ function StepImageCard({ item }) {
                   >
                     O
                   </text>
+                  {item.highlightSector && (() => {
+                    const { origin: o, p1, p2 } = item.highlightSector;
+                    const minX = Math.min(o.x, p1.x, p2.x);
+                    const maxX = Math.max(o.x, p1.x, p2.x);
+                    const minY = Math.min(o.y, p1.y, p2.y);
+                    const maxY = Math.max(o.y, p1.y, p2.y);
+                    return (
+                      <g>
+                        <rect
+                          x={minX}
+                          y={minY}
+                          width={maxX - minX}
+                          height={maxY - minY}
+                          fill="rgba(249, 115, 22, 0.22)"
+                          stroke="#1e3a8a"
+                          strokeWidth={maxDim * 0.0035}
+                        />
+                        <polygon
+                          points={`${o.x},${o.y} ${p1.x},${p1.y} ${p2.x},${p2.y}`}
+                          fill="rgba(20, 184, 166, 0.60)"
+                          stroke="#0f766e"
+                          strokeWidth={maxDim * 0.004}
+                        />
+                      </g>
+                    );
+                  })()}
                 </g>
               );
             })()}
