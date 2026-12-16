@@ -32,6 +32,51 @@ function StepImageCard({ item }) {
               stroke={item.strokeColor || '#0ea5e9'}
               strokeWidth={Math.max(dims.w, dims.h) * 0.004}
             />
+            {item.showSectors && boundary.length >= 3 && (() => {
+              const origin = item.sectorOrigin || boundary.reduce(
+                (acc, v) => ({ x: acc.x + v.x / boundary.length, y: acc.y + v.y / boundary.length }),
+                { x: 0, y: 0 }
+              );
+              const maxDim = Math.max(dims.w, dims.h);
+              return (
+                <g>
+                  {boundary.map((v, idx) => (
+                    <line
+                      key={`sec-${idx}`}
+                      x1={origin.x}
+                      y1={origin.y}
+                      x2={v.x}
+                      y2={v.y}
+                      stroke="#f59e0b"
+                      strokeWidth={maxDim * 0.0025}
+                      strokeDasharray={`${maxDim * 0.01},${maxDim * 0.007}`}
+                      opacity={0.9}
+                    />
+                  ))}
+                  <circle
+                    cx={origin.x}
+                    cy={origin.y}
+                    r={maxDim * 0.009}
+                    fill="#f59e0b"
+                    stroke="#ffffff"
+                    strokeWidth={maxDim * 0.0025}
+                  />
+                  <text
+                    x={origin.x}
+                    y={origin.y - maxDim * 0.015}
+                    textAnchor="middle"
+                    fill="#ffffff"
+                    stroke="#92400e"
+                    strokeWidth={maxDim * 0.003}
+                    paintOrder="stroke"
+                    fontSize={maxDim * 0.024}
+                    fontWeight="bold"
+                  >
+                    O
+                  </text>
+                </g>
+              );
+            })()}
             {item.showVertices && boundary.map((v, idx) => (
               <g key={idx}>
                 <circle

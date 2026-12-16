@@ -341,39 +341,54 @@ export class MathEngine {
         explanation: 'Each vertex Pᵢ(xᵢ, yᵢ) marks a corner of the polygon in pixel coordinates.',
       });
 
+      const sectorOrigin = vertices.reduce(
+        (acc, v) => ({ x: acc.x + v.x / vertices.length, y: acc.y + v.y / vertices.length }),
+        { x: 0, y: 0 }
+      );
+
       const edgeLines = edgeSteps.map((s) => {
         return `Edge ${s.step} [P${s.step}→P${(s.step % vertices.length) + 1}]: (${Math.round(s.vertexI.x)}×${Math.round(s.vertexJ.y)}) − (${Math.round(s.vertexJ.x)}×${Math.round(s.vertexI.y)}) = ${Math.round(s.term)}   (Running Sum = ${Math.round(s.runningSum)})`;
       });
 
+      const greensDerivationHeader = [
+        'Green\'s Theorem Derivation:',
+        '  ∬_D 1 dA = ½ ∮_C (x dy − y dx) ≈ ½ | Σᵢ₌₁ⁿ (xᵢ yᵢ₊₁ − xᵢ₊₁ yᵢ) |',
+        '  Each term (xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) = 2 × Signed Area of Triangle Sector (O → Pᵢ → Pᵢ₊₁)',
+        '----------------------------------------------------------------------',
+      ];
+
       steps.push({
         stepNumber: stepNumber++,
-        title: 'Step 3: Green\'s Theorem — Edge-by-Edge Cross Products',
-        description: `For every consecutive pair of corners (xᵢ, yᵢ) → (xᵢ₊₁, yᵢ₊₁), compute (xᵢ·yᵢ₊₁ − xᵢ₊₁·yᵢ) and add them up around the closed loop.`,
-        mathematicalConcept: 'Green\'s Theorem (Line Integral)',
-        formula: edgeLines.join('\n') || `Σ (xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) = ${Math.round(rawSignedSum)}`,
+        title: 'Step 3: Green\'s Theorem — Line Integral & Triangular Sectors',
+        description: `Apply Green's Theorem ∬_D 1 dA = ½ ∮_C (x dy − y dx) in discrete form across all ${vertices.length} boundary edges (equivalent to summing signed triangular sectors O→Pᵢ→Pᵢ₊₁).`,
+        mathematicalConcept: 'Green\'s Theorem (Line Integral → Shoelace)',
+        formula: [...greensDerivationHeader, ...(edgeLines.length ? edgeLines : [`Σ (xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) = ${Math.round(rawSignedSum)}`])].join('\n'),
         inputData: { edgeCount: vertices.length },
         outputData: { signedSum: rawSignedSum },
         visualData: imageUrl ? {
           mode: 'boundary',
-          caption: `Tracing all ${vertices.length} edges clockwise/counter-clockwise around the shape`,
+          caption: `Green's Theorem boundary loop & triangular sectors from internal origin O across ${vertices.length} vertices`,
           images: [{
             url: imageUrl,
             boundary: vertices,
             showVertices: true,
+            showSectors: true,
+            sectorOrigin,
             strokeColor: '#0284c7',
             fillColor: 'rgba(14, 165, 233, 0.20)',
-            label: 'Boundary Loop Integral',
+            label: 'Green\'s Theorem Boundary & Sectors',
           }],
         } : null,
-        explanation: 'Green\'s Theorem turns a 2D area calculation into a simple loop sum over the boundary edges.',
+        explanation: 'Green\'s Theorem converts the 2D region integral ∬_D dA into a closed boundary line integral ½ ∮_C (x dy − y dx), which equals the sum of signed triangular sectors from origin O.',
       });
 
       steps.push({
         stepNumber: stepNumber++,
         title: 'Step 4: Total Enclosed Pixel Area (A_px = ½ |Sum|)',
-        description: 'Take the absolute value of the edge sum and divide by 2 to get the exact enclosed area in square pixels.',
+        description: 'Take the absolute value of the Green\'s Theorem edge sum and divide by 2 to get the exact enclosed area in square pixels.',
         mathematicalConcept: 'Green\'s Theorem Area Formula',
         formula: [
+          `∬_D 1 dA   = ½ ∮_C (x dy − y dx) = ½ | Σ (xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) |`,
           `Signed Sum = ${Math.round(rawSignedSum)}`,
           `|Sum|      = ${Math.round(Math.abs(rawSignedSum))}`,
           `A_px       = ½ × ${Math.round(Math.abs(rawSignedSum))} = ${pixelArea.toFixed(2)} px²`,

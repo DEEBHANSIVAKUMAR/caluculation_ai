@@ -40,9 +40,26 @@ function renderVisualItemHtml(item, dims) {
         }).join('')
       : '';
 
+    let sectorsHtml = '';
+    if (item.showSectors && boundary.length >= 3) {
+      const origin = item.sectorOrigin || boundary.reduce(
+        (acc, v) => ({ x: acc.x + v.x / boundary.length, y: acc.y + v.y / boundary.length }),
+        { x: 0, y: 0 }
+      );
+      const lines = boundary.map((v) =>
+        `<line x1="${origin.x}" y1="${origin.y}" x2="${v.x}" y2="${v.y}" stroke="#f59e0b" stroke-width="${maxDim * 0.0025}" stroke-dasharray="${maxDim * 0.01},${maxDim * 0.007}" opacity="0.9" />`
+      ).join('');
+      sectorsHtml = `
+        ${lines}
+        <circle cx="${origin.x}" cy="${origin.y}" r="${maxDim * 0.009}" fill="#f59e0b" stroke="#ffffff" stroke-width="${maxDim * 0.0025}" />
+        <text x="${origin.x}" y="${origin.y - maxDim * 0.015}" text-anchor="middle" fill="#ffffff" stroke="#92400e" stroke-width="${maxDim * 0.003}" paint-order="stroke" font-size="${maxDim * 0.024}" font-weight="bold">O</text>
+      `;
+    }
+
     svgOverlay = `
       <svg class="overlay-svg" viewBox="0 0 ${dims.w} ${dims.h}" preserveAspectRatio="xMidYMid meet">
         <polygon points="${pts}" fill="${fillColor}" stroke="${strokeColor}" stroke-width="${maxDim * 0.004}" />
+        ${sectorsHtml}
         ${verticesHtml}
       </svg>
     `;
@@ -124,11 +141,10 @@ export async function downloadPdfReport({
         <p>Given a known physical length <code>L_real</code> spanning <code>L_px</code> pixels, the linear scale factor is <code>metersPerPixel = L_real / L_px</code>. Because area is two-dimensional, pixel area scales by the square of the linear factor: <code>Area (m²) = Area (px²) × (metersPerPixel)²</code>.</p>
       </div>
       <div class="def-item">
-        <h4>3. Green's Theorem (Shoelace / Polygon Area Formula)</h4>
+        <h4>3. Green's Theorem (Line Integral &amp; Discrete Shoelace Derivation)</h4>
         <p>Green's Theorem relates a double integral over a closed planar region <code>D</code> to a line integral around its positively oriented boundary curve <code>C</code>:</p>
-        <div class="math-box">∮_C x dy = −∮_C y dx = ∬_D dA = Area(D)</div>
-        <p>For a discrete polygon with <code>n</code> vertices <code>(xᵢ, yᵢ)</code> (where <code>Pₙ₊₁ = P₁</code>), the exact enclosed pixel area is:</p>
-        <div class="math-box">A = ½ | Σᵢ₌₁ⁿ (xᵢ yᵢ₊₁ − xᵢ₊₁ yᵢ) |</div>
+        <div class="math-box">∬_D 1 dA = ½ ∮_C (x dy − y dx) ≈ ½ | Σᵢ₌₁ⁿ (xᵢ yᵢ₊₁ − xᵢ₊₁ yᵢ) |</div>
+        <p>For a discrete polygon with <code>n</code> vertices <code>(xᵢ, yᵢ)</code> (where <code>Pₙ₊₁ = P₁</code>), each term <code>½ (xᵢ yᵢ₊₁ − xᵢ₊₁ yᵢ)</code> equals the signed area of triangular sector <code>Δ(O, Pᵢ, Pᵢ₊₁)</code> from origin <code>O</code>.</p>
       </div>
     `
     : `
