@@ -508,8 +508,16 @@ export class MathEngine {
       let sectorOrigin = null;
       let highlightSector = null;
       let triangulationLines = [];
+      let edgeLines = [];
+      let rawSignedSum = 0;
 
       if (boundary.length >= 3) {
+        const greens = this.greensTheoremArea(boundary);
+        rawSignedSum = greens.steps.reduce((acc, s) => acc + s.term, 0);
+        edgeLines = greens.steps.map((s) =>
+          `Edge ${s.step} [P${s.step}→P${(s.step % boundary.length) + 1}]: (${Math.round(s.vertexI.x)}×${Math.round(s.vertexJ.y)}) − (${Math.round(s.vertexJ.x)}×${Math.round(s.vertexI.y)}) = ${Math.round(s.term)}   (Running Sum = ${Math.round(s.runningSum)})`
+        );
+
         sectorOrigin = boundary.reduce(
           (acc, v) => ({ x: acc.x + v.x / boundary.length, y: acc.y + v.y / boundary.length }),
           { x: 0, y: 0 }
@@ -532,6 +540,7 @@ export class MathEngine {
 
         const p1 = boundary[chosenIdx];
         const p2 = boundary[(chosenIdx + 1) % boundary.length];
+        const nextIdx = (chosenIdx + 1) % boundary.length;
         highlightSector = { origin: sectorOrigin, p1, p2, index: chosenIdx + 1 };
 
         const minX = Math.min(sectorOrigin.x, p1.x, p2.x);
@@ -549,31 +558,59 @@ export class MathEngine {
 
         triangulationLines = [
           ``,
-          `Triangulation & Bounding Box Subtraction (Chosen Sector O → P${chosenIdx + 1} → P${(chosenIdx + 1) % boundary.length + 1}):`,
+          `Triangulation & Bounding Box Subtraction (Chosen Sector O → P${chosenIdx + 1} → P${nextIdx + 1}):`,
           `  1. Divide shape from internal origin O(${Math.round(sectorOrigin.x)}, ${Math.round(sectorOrigin.y)}) into ${boundary.length} triangular sectors.`,
-          `  2. Bounding Box around O·P${chosenIdx + 1}·P${(chosenIdx + 1) % boundary.length + 1}: ${boxW.toFixed(3)} m × ${boxH.toFixed(3)} m = ${boxAreaM2.toFixed(4)} m²`,
+          `  2. Bounding Box around O·P${chosenIdx + 1}·P${nextIdx + 1}: ${boxW.toFixed(3)} m × ${boxH.toFixed(3)} m = ${boxAreaM2.toFixed(4)} m²`,
           `  3. Outer Unwanted Regions: T₁ = ${t1M2.toFixed(4)} m², T₂ = ${t2M2.toFixed(4)} m², T₃ = ${t3M2.toFixed(4)} m² (Unwanted = ${unwantedM2.toFixed(4)} m²)`,
           `  4. Chosen Sector Area = ${boxAreaM2.toFixed(4)} − ${unwantedM2.toFixed(4)} = ${sectorAreaM2.toFixed(4)} m²`,
         ];
       }
 
+      // Detailed Sub-step A: Vertex Coordinates for Section
+      const vertexLines = boundary.map((v, vIdx) => `P${vIdx + 1} = (${Math.round(v.x)}, ${Math.round(v.y)})`);
       steps.push({
         stepNumber: stepNumber++,
-        title: `Step ${stepNumber - 1}: Cross-Section ${idx + 1} Area (A${idx + 1}) — Triangulation & Green's Theorem`,
-        description: `Divided Section ${idx + 1} (${boundary.length} vertices) into triangular sectors from origin O and computed exact area via Green's Theorem.`,
+        title: `Step ${stepNumber - 1}: Section ${idx + 1} Boundary Vertices (${boundary.length} Points)`,
+        description: `Extracted all ${boundary.length} ordered corner coordinates (xᵢ, yᵢ) around Section ${idx + 1}.`,
+        mathematicalConcept: 'Polygon Boundary Coordinates',
+        formula: vertexLines.join('\n') || `${boundary.length} boundary points extracted`,
+        inputData: { section: idx + 1, vertexCount: boundary.length },
+        outputData: { verticesSample: boundary.slice(0, 6) },
+        visualData: {
+          mode: 'vertices',
+          caption: `${boundary.length} boundary vertices marked around Section ${idx + 1}`,
+          images: [{
+            url: sec.imageUrl,
+            boundary,
+            showVertices: true,
+            strokeColor: '#0284c7',
+            fillColor: 'rgba(14, 165, 233, 0.14)',
+            badge: `${boundary.length} vertices`,
+            label: `Section ${idx + 1} Boundary Vertices`,
+          }],
+        },
+        explanation: `Each vertex Pᵢ(xᵢ, yᵢ) defines a corner of Section ${idx + 1} in pixel coordinates.`,
+      });
+
+      // Detailed Sub-step B: Green's Theorem Edge-by-Edge + Triangulation Visual
+      steps.push({
+        stepNumber: stepNumber++,
+        title: `Step ${stepNumber - 1}: Section ${idx + 1} Green's Theorem & Triangulation`,
+        description: `Applied Green's Theorem ∬_D 1 dA = ½ ∮_C (x dy − y dx) across all ${boundary.length} edges and illustrated Bounding Box sector subtraction.`,
         mathematicalConcept: 'Green\'s Theorem & Triangulation',
         formula: [
-          `Green's Theorem    : ∬_D 1 dA = ½ ∮_C (x dy − y dx) ≈ ½ | Σ(xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) |`,
-          `Boundary points    = ${boundary.length} vertices`,
-          `Pixel area (A_px)  = ½ |Σ(xᵢyᵢ₊₁ − xᵢ₊₁yᵢ)| = ${pxArea.toFixed(2)} px²`,
-          `Real area (A${idx + 1})     = ${pxArea.toFixed(2)} × (${metersPerPixel.toFixed(6)})² = ${sec.area.toFixed(4)} m²`,
+          `Green's Theorem Derivation:`,
+          `  ∬_D 1 dA = ½ ∮_C (x dy − y dx) ≈ ½ | Σᵢ₌₁ⁿ (xᵢ yᵢ₊₁ − xᵢ₊₁ yᵢ) |`,
+          `  Each term (xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) = 2 × Signed Area of Triangle Sector (O → Pᵢ → Pᵢ₊₁)`,
+          `----------------------------------------------------------------------`,
+          ...(edgeLines.length ? edgeLines : [`Σ (xᵢyᵢ₊₁ − xᵢ₊₁yᵢ) = ${Math.round(rawSignedSum)}`]),
           ...triangulationLines,
         ].join('\n'),
-        inputData: { section: idx + 1, vertexCount: boundary.length },
-        outputData: { areaSqMeters: sec.area },
+        inputData: { section: idx + 1, edgeCount: boundary.length },
+        outputData: { signedSum: rawSignedSum },
         visualData: {
           mode: 'section-area',
-          caption: `Triangular sectors & Bounding Box sector O·P·P+1 on Section ${idx + 1}: A${idx + 1} = ${sec.area.toFixed(4)} m²`,
+          caption: `Triangular sectors from O & Bounding Box sector O·P·P+1 on Section ${idx + 1}`,
           images: [{
             url: sec.imageUrl,
             boundary,
@@ -582,12 +619,43 @@ export class MathEngine {
             sectorOrigin,
             highlightSector,
             strokeColor: '#0ea5e9',
-            fillColor: 'rgba(14, 165, 233, 0.25)',
-            badge: `A${idx + 1} = ${sec.area.toFixed(4)} m²`,
-            label: `Section ${idx + 1} Triangulation & Green's Theorem`,
+            fillColor: 'rgba(14, 165, 233, 0.22)',
+            badge: `Sum = ${Math.round(Math.abs(rawSignedSum))}`,
+            label: `Section ${idx + 1} Triangulation & Bounding Box`,
           }],
         },
-        explanation: `Green's Theorem sums all triangular sectors around internal origin O (each equal to Bounding Box minus outer triangles T₁, T₂, T₃) to compute Section ${idx + 1} area.`,
+        explanation: `Green's Theorem sums every edge cross product around Section ${idx + 1}, which is equivalent to summing all triangular sectors from internal origin O.`,
+      });
+
+      // Detailed Sub-step C: Pixel Area -> Real-World Cross-Section Area
+      steps.push({
+        stepNumber: stepNumber++,
+        title: `Step ${stepNumber - 1}: Section ${idx + 1} Cross-Section Area (A${idx + 1})`,
+        description: `Convert the Green's Theorem pixel sum into pixel area (A_px = ½ |Sum|) and scale to real-world square meters.`,
+        mathematicalConcept: 'Cross-Section Area Conversion',
+        formula: [
+          `Signed Sum      = ${Math.round(rawSignedSum)}`,
+          `|Sum|           = ${Math.round(Math.abs(rawSignedSum))}`,
+          `A_px            = ½ × ${Math.round(Math.abs(rawSignedSum))} = ${pxArea.toFixed(2)} px²`,
+          `Scale Factor    = (${metersPerPixel.toFixed(6)} m/px)² = ${areaScaleFactor.toExponential(4)} m²/px²`,
+          `Real Area (A${idx + 1}) = ${pxArea.toFixed(2)} × ${areaScaleFactor.toExponential(4)} = ${sec.area.toFixed(4)} m²`,
+        ].join('\n'),
+        inputData: { section: idx + 1, pixelArea: pxArea, areaScaleFactor },
+        outputData: { areaSqMeters: sec.area },
+        visualData: {
+          mode: 'fill',
+          caption: `Final cross-section area A${idx + 1} = ${sec.area.toFixed(4)} m²`,
+          images: [{
+            url: sec.imageUrl,
+            boundary,
+            showVertices: false,
+            strokeColor: '#0ea5e9',
+            fillColor: 'rgba(14, 165, 233, 0.34)',
+            badge: `A${idx + 1} = ${sec.area.toFixed(4)} m²`,
+            label: `Section ${idx + 1} Area (A${idx + 1})`,
+          }],
+        },
+        explanation: `Section ${idx + 1} has a real-world cross-sectional area of ${sec.area.toFixed(4)} m², ready for volume integration.`,
       });
     });
 
