@@ -58,14 +58,15 @@ with gr.Blocks(title="SAM Boundary Detection Service") as demo:
 
 if __name__ == "__main__":
     demo.launch(prevent_thread_lock=True)
-    # Attach FastAPI SAM routes directly onto Gradio's FastAPI server
+    # Attach FastAPI SAM routes directly onto Gradio's FastAPI server (before Gradio catch-all)
     for route in fastapi_app.routes:
         if getattr(route, "path", None) in {
             "/health",
+            "/sam/detect",
             "/detect-boundary/auto",
             "/detect-boundary/points",
             "/detect-boundary/box",
             "/detect-boundary/multi-image",
         }:
-            demo.app.router.routes.append(route)
+            demo.app.router.routes.insert(0, route)
     demo.block_thread()

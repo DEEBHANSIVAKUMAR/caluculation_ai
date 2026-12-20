@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 from PIL import Image
 import io
+import base64
 import logging
 import time
 
@@ -40,6 +41,14 @@ class BoxPrompt(BaseModel):
     box: List[float]
 
 
+class JsonDetectRequest(BaseModel):
+    image_base64: str
+    prompt_type: str = "auto"
+    points: Optional[List[List[float]]] = None
+    labels: Optional[List[int]] = None
+    box: Optional[List[float]] = None
+
+
 class BoundaryResponse(BaseModel):
     success: bool
     boundaries: List[List[Dict[str, float]]]
@@ -70,6 +79,37 @@ async def health_check():
         "device": settings.DEVICE,
         "model_loaded": sam_service.model is not None,
     }
+
+
+@app.post("/sam/detect", response_model=BoundaryResponse)
+async def detect_boundary_json(req: JsonDetectRequest):
+    start_time = time.time()
+    try:
+        b64 = req.image_base64.split(",", 1)[1] if "," in req.image_base64 else req.image_base64
+        contents = base64.b64decode(b64)
+        nparr = np.frombuffer(contents, np.uint8)
+        bgr = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
+        if bgr is None:
+            raise HTTPException(status_code=400, detail="Invalid image data")
+        image = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        result = sam_service.process_image_for_boundary(
+            image,
+            prompt_type=req.prompt_type,
+            points=req.points,
+            labels=req.labels,
+            box=req.box,
+        )
+        result["processing_time_ms"] = (time.time() - start_time) * 1000
+        return result
+    except Exception as e:
+        logger.error(f"JSON boundary detection failed: {e}")
+        return BoundaryResponse(
+            success=False,
+            boundaries=[],
+            best_boundary=[],
+            error=str(e),
+            processing_time_ms=(time.time() - start_time) * 1000,
+        )
 
 
 @app.post("/detect-boundary/auto", response_model=BoundaryResponse)

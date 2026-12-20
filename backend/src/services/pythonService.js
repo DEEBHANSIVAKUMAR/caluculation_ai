@@ -53,32 +53,46 @@ class PythonService {
     };
   }
 
+  async _readImageBase64(imagePathOrUrl) {
+    if (typeof imagePathOrUrl === 'string' && imagePathOrUrl.startsWith('data:')) {
+      return imagePathOrUrl;
+    }
+    if (/^https?:\/\//i.test(imagePathOrUrl)) {
+      const imageResponse = await fetch(imagePathOrUrl);
+      if (!imageResponse.ok) {
+        throw new Error(`Failed to fetch image: ${imageResponse.status}`);
+      }
+      const arrBuf = await imageResponse.arrayBuffer();
+      return Buffer.from(arrBuf).toString('base64');
+    }
+    const buffer = await fs.readFile(imagePathOrUrl);
+    return buffer.toString('base64');
+  }
+
   async detectBoundary(imagePathOrUrl, options = {}) {
     const { promptType = 'auto', points, labels, box } = options;
 
     try {
-      const formData = new FormData();
-      const { blob, filename } = await this._readImageBlob(imagePathOrUrl);
-      formData.append('file', blob, filename);
-
-      let endpoint = '/detect-boundary/auto';
-
-      if (promptType === 'points' && points && labels) {
-        endpoint = '/detect-boundary/points';
-        formData.append('points', JSON.stringify(points));
-        formData.append('labels', JSON.stringify(labels));
-      } else if (promptType === 'box' && box) {
-        endpoint = '/detect-boundary/box';
-        formData.append('box', JSON.stringify(box));
-      }
-
-      const response = await fetch(`${this.baseUrl}${endpoint}`, {
+      const imageBase64 = await this._readImageBase64(imagePathOrUrl);
+      const response = await fetch(`${this.baseUrl}/sam/detect`, {
         method: 'POST',
-        body: formData,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          image_base64: imageBase64,
+          prompt_type: promptType,
+          points,
+          labels,
+          box,
+        }),
         signal: AbortSignal.timeout(this.timeout),
       });
 
-      return await response.json();
+      const text = await response.text();
+      try {
+        return JSON.parse(text);
+      } catch {
+        throw new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`);
+      }
     } catch (error) {
       const detail = error.cause?.code || error.cause?.message || error.message;
       console.error('Python service error:', detail, error);
