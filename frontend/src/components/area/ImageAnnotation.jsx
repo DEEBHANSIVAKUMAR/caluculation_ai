@@ -188,12 +188,17 @@ export default function ImageAnnotation({
         const circle = new fabric.Circle({
           left: pt.x,
           top: pt.y,
-          radius: 5,
+          radius: 6,
           fill: i === 0 ? '#16a34a' : '#0ea5e9',
           stroke: '#fff',
           strokeWidth: 2,
-          selectable: false,
-          evented: false,
+          selectable: true,
+          evented: true,
+          hasControls: false,
+          hasBorders: false,
+          lockRotation: true,
+          hoverCursor: 'move',
+          data: { vertexIndex: i },
           originX: 'center',
           originY: 'center',
         });
@@ -280,6 +285,7 @@ export default function ImageAnnotation({
       const newPoint = { x: pointer.x, y: pointer.y };
       setCalibrationPoints(prev => (prev.length >= 2 ? [newPoint] : [...prev, newPoint]));
     } else if (mode === 'draw' && onDrawPointsChangeRef.current) {
+      if (opt.target?.data?.vertexIndex !== undefined) return;
       const origPoint = {
         x: Math.round(pointer.x / fabricImage.scaleX),
         y: Math.round(pointer.y / fabricImage.scaleY),
@@ -287,6 +293,18 @@ export default function ImageAnnotation({
       onDrawPointsChangeRef.current([...drawPointsRef.current, origPoint]);
     }
   }, [mode, canvas, fabricImage]);
+
+  const handleObjectModified = useCallback((opt) => {
+    if (mode !== 'draw' || !fabricImage || !onDrawPointsChangeRef.current) return;
+    const idx = opt.target?.data?.vertexIndex;
+    if (idx === undefined) return;
+    const updated = [...drawPointsRef.current];
+    updated[idx] = {
+      x: Math.round(opt.target.left / fabricImage.scaleX),
+      y: Math.round(opt.target.top / fabricImage.scaleY),
+    };
+    onDrawPointsChangeRef.current(updated);
+  }, [mode, fabricImage]);
 
   useEffect(() => {
     if (mode === 'calibrate' && calibrationPoints.length === 2 && fabricImage && onMeasurementRef.current) {
@@ -303,14 +321,19 @@ export default function ImageAnnotation({
 
     if (mode === 'calibrate' || mode === 'draw') {
       canvas.on('mouse:down', handleMouseDown);
+      if (mode === 'draw') {
+        canvas.on('object:modified', handleObjectModified);
+      }
     } else {
       canvas.off('mouse:down', handleMouseDown);
+      canvas.off('object:modified', handleObjectModified);
     }
 
     return () => {
       canvas.off('mouse:down', handleMouseDown);
+      canvas.off('object:modified', handleObjectModified);
     };
-  }, [canvas, mode, handleMouseDown]);
+  }, [canvas, mode, handleMouseDown, handleObjectModified]);
 
   return (
     <div

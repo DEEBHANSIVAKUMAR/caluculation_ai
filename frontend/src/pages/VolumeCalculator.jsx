@@ -141,8 +141,7 @@ export default function VolumeCalculator() {
         newBoundaries[imageId] = result;
       }
       setBoundariesData(newBoundaries);
-      toast.success('Boundaries detected for all images!');
-      setCurrentStep(4);
+      toast.success('Boundaries detected! Review preview or click Next to calculate.');
     } catch (error) {
       toast.error(getErrorMessage(error, 'Failed to detect boundaries'));
     } finally {
@@ -581,26 +580,35 @@ function BoundaryDetectionStep({ images, boundariesData, onDetectAll, onSaveManu
             <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
               {images.map((image, idx) => {
                 const boundary = boundariesData[image._id];
+                const pts = boundary?.best_boundary || boundary?.boundaries?.[0] || [];
                 return (
                   <div key={image._id} className="border border-secondary-200 rounded-lg overflow-hidden">
-                    <img src={getImageUrl(image.url)} alt="" className="w-full h-32 object-cover" />
+                    <ImageAnnotation
+                      imageUrl={image.url}
+                      mode="view"
+                      boundaries={pts.length >= 3 ? [pts] : []}
+                    />
                     <div className="p-3 flex items-center justify-between gap-2">
                       <div>
                         <p className="font-medium text-sm text-secondary-900">Section {idx + 1}</p>
                         <p className="text-xs text-secondary-500">
-                          {boundary?.best_boundary?.length || boundary?.boundaries?.[0]?.length || 0} points
+                          {pts.length} points
                         </p>
                       </div>
                       <Button
                         variant="outline"
                         size="sm"
                         onClick={() => {
+                          setDrawPointsByImage(prev => ({
+                            ...prev,
+                            [image._id]: pts.map(pt => ({ x: Math.round(pt.x), y: Math.round(pt.y) })),
+                          }));
                           setDetectMode('manual');
                           setActiveIndex(idx);
                           onResetBoundary(image._id);
                         }}
                       >
-                        Re-mark
+                        Edit Points
                       </Button>
                     </div>
                   </div>

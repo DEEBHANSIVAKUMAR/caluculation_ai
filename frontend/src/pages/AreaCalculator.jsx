@@ -110,8 +110,10 @@ export default function AreaCalculator() {
         : { promptType: 'auto' };
       const result = await processImage(projectId, selectedImageId, options);
       setBoundaryData(result);
-      toast.success(manualBoundary ? 'Border saved!' : 'Boundary detected!');
-      setCurrentStep(4);
+      toast.success(manualBoundary ? 'Border saved!' : 'Boundary detected! Review preview or click Next to calculate.');
+      if (manualBoundary) {
+        setCurrentStep(4);
+      }
     } catch (error) {
       toast.error(getErrorMessage(error, 'Failed to detect boundary'));
     } finally {
@@ -483,9 +485,23 @@ function BoundaryDetectionStep({ imageUrl, boundaryData, onDetect, onSaveManual,
                   {boundaryData.best_boundary?.length || 0} border point(s)
                 </span>
               </div>
-              <Button variant="outline" size="sm" onClick={onResetBoundary}>
-                Re-mark / Change Border
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    const existing = boundaryData.best_boundary || boundaryData.boundaries?.[0] || [];
+                    setDrawPoints(existing.map(pt => ({ x: Math.round(pt.x), y: Math.round(pt.y) })));
+                    setDetectMode('manual');
+                    onResetBoundary();
+                  }}
+                >
+                  Edit Border Points
+                </Button>
+                <Button variant="ghost" size="sm" onClick={onResetBoundary}>
+                  Re-detect / Clear
+                </Button>
+              </div>
             </div>
             <ImageAnnotation
               imageUrl={imageUrl}
