@@ -88,11 +88,18 @@ class PythonService {
       });
 
       const text = await response.text();
+      let data;
       try {
-        return JSON.parse(text);
+        data = JSON.parse(text);
       } catch {
         throw new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`);
       }
+      if (!response.ok || data?.success === false) {
+        const rawErr = data?.error ?? data?.detail ?? `HTTP ${response.status}`;
+        const errMsg = typeof rawErr === 'string' ? rawErr : rawErr?.message || JSON.stringify(rawErr);
+        return { success: false, error: errMsg, boundaries: [] };
+      }
+      return data;
     } catch (error) {
       const detail = error.cause?.code || error.cause?.message || error.message;
       console.error('Python service error:', detail, error);

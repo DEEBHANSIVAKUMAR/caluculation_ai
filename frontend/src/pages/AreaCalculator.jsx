@@ -19,6 +19,15 @@ import ResultDisplay from '../components/common/ResultDisplay';
 import CameraCapture from '../components/common/CameraCapture';
 import { getImageUrl } from '../services/api';
 
+function getErrorMessage(error, fallback) {
+  const err = error?.response?.data?.error;
+  if (typeof err === 'string' && err) return err;
+  if (err && typeof err === 'object') return err.message || JSON.stringify(err);
+  const msg = error?.response?.data?.message;
+  if (typeof msg === 'string' && msg) return msg;
+  return error?.message || fallback;
+}
+
 const projectSchema = z.object({
   title: z.string().min(1, 'Title is required').max(100),
   description: z.string().max(500).optional(),
@@ -86,7 +95,7 @@ export default function AreaCalculator() {
       }
       toast.success(`${images.length} image(s) uploaded`);
     } catch (error) {
-      toast.error(error.response?.data?.error || error.response?.data?.message || error.message || 'Failed to upload images');
+      toast.error(getErrorMessage(error, 'Failed to upload images'));
     } finally {
       setProcessing(false);
     }
@@ -104,7 +113,7 @@ export default function AreaCalculator() {
       toast.success(manualBoundary ? 'Border saved!' : 'Boundary detected!');
       setCurrentStep(4);
     } catch (error) {
-      toast.error(error.response?.data?.error || error.response?.data?.message || 'Failed to detect boundary');
+      toast.error(getErrorMessage(error, 'Failed to detect boundary'));
     } finally {
       setProcessing(false);
     }

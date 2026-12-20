@@ -19,6 +19,15 @@ import ResultDisplay from '../components/common/ResultDisplay';
 import CameraCapture from '../components/common/CameraCapture';
 import { getImageUrl } from '../services/api';
 
+function getErrorMessage(error, fallback) {
+  const err = error?.response?.data?.error;
+  if (typeof err === 'string' && err) return err;
+  if (err && typeof err === 'object') return err.message || JSON.stringify(err);
+  const msg = error?.response?.data?.message;
+  if (typeof msg === 'string' && msg) return msg;
+  return error?.message || fallback;
+}
+
 const projectSchema = z.object({
   title: z.string().min(1, 'Title is required').max(100),
   description: z.string().max(500).optional(),
@@ -87,7 +96,7 @@ export default function VolumeCalculator() {
       }
       toast.success(`${images.length} image(s) uploaded — click Next or add more`);
     } catch (error) {
-      toast.error('Failed to upload images');
+      toast.error(getErrorMessage(error, 'Failed to upload images'));
     } finally {
       setProcessing(false);
     }
@@ -108,7 +117,7 @@ export default function VolumeCalculator() {
         setCurrentStep(4);
       }
     } catch (error) {
-      toast.error(error.response?.data?.error || error.response?.data?.message || 'Failed to save border');
+      toast.error(getErrorMessage(error, 'Failed to save border'));
     } finally {
       setProcessing(false);
     }
@@ -135,7 +144,7 @@ export default function VolumeCalculator() {
       toast.success('Boundaries detected for all images!');
       setCurrentStep(4);
     } catch (error) {
-      toast.error(error.response?.data?.error || error.response?.data?.message || 'Failed to detect boundaries');
+      toast.error(getErrorMessage(error, 'Failed to detect boundaries'));
     } finally {
       setProcessing(false);
     }
@@ -151,7 +160,7 @@ export default function VolumeCalculator() {
       setShowSteps(true);
       toast.success('Volume calculated successfully!');
     } catch (error) {
-      toast.error('Failed to calculate volume');
+      toast.error(getErrorMessage(error, 'Failed to calculate volume'));
     } finally {
       setCalculating(false);
     }
