@@ -54,12 +54,12 @@ class SAMService:
         is_cpu = settings.DEVICE == "cpu"
         mask_generator = SamAutomaticMaskGenerator(
             model=self.model,
-            points_per_side=12 if is_cpu else 32,
-            pred_iou_thresh=0.86 if is_cpu else 0.88,
-            stability_score_thresh=0.92 if is_cpu else 0.95,
+            points_per_side=16 if is_cpu else 32,
+            pred_iou_thresh=0.80 if is_cpu else 0.84,
+            stability_score_thresh=0.85 if is_cpu else 0.88,
             crop_n_layers=0 if is_cpu else 1,
             crop_n_points_downscale_factor=2,
-            min_mask_region_area=100,
+            min_mask_region_area=500,
         )
         masks = mask_generator.generate(image)
         return masks
@@ -82,6 +82,7 @@ class SAMService:
 
     def extract_all_contours(self, mask: np.ndarray, min_area: float = 100) -> List[List[Dict[str, float]]]:
         contours, _ = cv2.findContours(mask.astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        contours = sorted(contours, key=cv2.contourArea, reverse=True)
         all_vertices = []
 
         for contour in contours:
@@ -89,7 +90,7 @@ class SAMService:
             if area < min_area:
                 continue
 
-            epsilon = 0.001 * cv2.arcLength(contour, True)
+            epsilon = 0.005 * cv2.arcLength(contour, True)
             approx = cv2.approxPolyDP(contour, epsilon, True)
 
             vertices = []
@@ -122,10 +123,33 @@ class SAMService:
                 proc_image = cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
 
             masks_data = self.predict_automatic(proc_image)
+            ph, pw = proc_image.shape[:2]
+            img_area = float(ph * pw)
+
+            # Also sample center foreground with SamPredictor in case auto-mask fragments textured land
+            self.set_image(proc_image)
+            center_masks, center_scores, _ = self.predict_from_points(
+                [[pw * 0.5, ph * 0.5]],
+                [1],
+                multimask_output=True,
+            )
+            for cm, cs in zip(center_masks, center_scores):
+                c_area = float(np.sum(cm))
+                if c_area > 0:
+                    masks_data.append({
+                        "segmentation": cm,
+                        "area": c_area,
+                        "bbox": [0, 0, pw, ph],
+                        "stability_score": float(cs),
+                    })
+
             if not masks_data:
                 return {"success": False, "error": "No objects detected", "boundaries": []}
 
-            best_mask = max(masks_data, key=lambda m: m["area"])
+            # Prefer large central region (5% - 92% of image) over tiny edge objects or full-frame background
+            valid_masks = [m for m in masks_data if 0.05 * img_area <= m["area"] <= 0.92 * img_area]
+            pool = valid_masks if valid_masks else masks_data
+            best_mask = max(pool, key=lambda m: m["area"])
             mask = best_mask["segmentation"]
             boundaries = self.extract_all_contours(mask)
             if scale_back != 1.0:
