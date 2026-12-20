@@ -49,7 +49,6 @@ from app.services.sam_service import sam_service
 def check_service_status():
     return "SAM Boundary Detection Service is ready."
 
-@spaces.GPU
 def sam_detect_gradio(payload_json: str) -> str:
     start_time = time.time()
     try:
