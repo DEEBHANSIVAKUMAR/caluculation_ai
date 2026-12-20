@@ -74,32 +74,79 @@ class PythonService {
 
     try {
       const imageBase64 = await this._readImageBase64(imagePathOrUrl);
-      const response = await fetch(`${this.baseUrl}/sam/detect`, {
+      const payload = JSON.stringify({
+        image_base64: imageBase64,
+        prompt_type: promptType,
+        points,
+        labels,
+        box,
+      });
+
+      // Use Gradio's native ZeroGPU API (/gradio_api/call/sam_detect on Gradio 5, fallback to /call/sam_detect on Gradio 4, or /sam/detect for local FastAPI)
+      let callBase = `${this.baseUrl}/gradio_api/call/sam_detect`;
+      let initRes = await fetch(callBase, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          image_base64: imageBase64,
-          prompt_type: promptType,
-          points,
-          labels,
-          box,
-        }),
+        body: JSON.stringify({ data: [payload] }),
         signal: AbortSignal.timeout(this.timeout),
       });
 
-      const text = await response.text();
-      let data;
+      if (initRes.status === 404) {
+        callBase = `${this.baseUrl}/call/sam_detect`;
+        initRes = await fetch(callBase, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ data: [payload] }),
+          signal: AbortSignal.timeout(this.timeout),
+        });
+      }
+
+      if (initRes.status === 404) {
+        // Local FastAPI fallback (non-Gradio)
+        const directRes = await fetch(`${this.baseUrl}/sam/detect`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          signal: AbortSignal.timeout(this.timeout),
+        });
+        const directText = await directRes.text();
+        return JSON.parse(directText);
+      }
+
+      const initText = await initRes.text();
+      let initData;
       try {
-        data = JSON.parse(text);
+        initData = JSON.parse(initText);
       } catch {
-        throw new Error(`HTTP ${response.status}: ${text.slice(0, 200)}`);
+        throw new Error(`HTTP ${initRes.status}: ${initText.slice(0, 200)}`);
       }
-      if (!response.ok || data?.success === false) {
-        const rawErr = data?.error ?? data?.detail ?? `HTTP ${response.status}`;
-        const errMsg = typeof rawErr === 'string' ? rawErr : rawErr?.message || JSON.stringify(rawErr);
-        return { success: false, error: errMsg, boundaries: [] };
+      if (!initRes.ok || !initData?.event_id) {
+        throw new Error(initData?.error || initData?.detail || `HTTP ${initRes.status}`);
       }
-      return data;
+
+      const streamRes = await fetch(`${callBase}/${initData.event_id}`, {
+        method: 'GET',
+        signal: AbortSignal.timeout(this.timeout),
+      });
+      const sseText = await streamRes.text();
+      const lines = sseText.split(/\r?\n/);
+      let currentEvent = '';
+      for (const line of lines) {
+        if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim();
+        } else if (line.startsWith('data:') && currentEvent === 'complete') {
+          const outer = JSON.parse(line.slice(5).trim());
+          const resultStr = Array.isArray(outer) ? outer[0] : outer;
+          const parsed = typeof resultStr === 'string' ? JSON.parse(resultStr) : resultStr;
+          if (parsed?.success === false) {
+            return { success: false, error: parsed.error || 'Boundary detection failed', boundaries: [] };
+          }
+          return parsed;
+        } else if (line.startsWith('data:') && currentEvent === 'error') {
+          throw new Error(line.slice(5).trim());
+        }
+      }
+      throw new Error(`Unexpected Gradio SSE response: ${sseText.slice(0, 200)}`);
     } catch (error) {
       const detail = error.cause?.code || error.cause?.message || error.message;
       console.error('Python service error:', detail, error);
