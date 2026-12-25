@@ -805,7 +805,16 @@ function DistancesStep({ images, boundariesData, distances, updateDistance, dist
                       onChange={(e) => updateDistance(index, e.target.value)}
                       className="w-32"
                     />
-                    <span className="text-secondary-700 font-medium w-8">{distanceUnit}</span>
+                    <select
+                      value={distanceUnit}
+                      onChange={(e) => setDistanceUnit(e.target.value)}
+                      aria-label="Depth unit"
+                      className="input w-24"
+                    >
+                      {DISTANCE_UNITS.map((u) => (
+                        <option key={u.value} value={u.value}>{u.value}</option>
+                      ))}
+                    </select>
                   </div>
                   {distanceUnit !== 'm' && rawVal > 0 && (
                     <span className="text-xs text-secondary-500">= {metersVal.toFixed(4)} m</span>
