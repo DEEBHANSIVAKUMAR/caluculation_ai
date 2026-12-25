@@ -336,14 +336,24 @@ export default function ImageAnnotation({
   }, [canvas, mode, handleMouseDown, handleObjectModified]);
 
   return (
-    <div
-      ref={canvasContainerRef}
-      className={clsx('relative rounded-lg bg-secondary-100 overflow-hidden flex items-center justify-center h-[420px]', mode === 'calibrate' ? 'ring-2 ring-primary-500' : '')}
-    >
-      <canvas ref={canvasRef} className="block" />
+    <div className="space-y-2">
+      <div
+        ref={canvasContainerRef}
+        className={clsx('relative rounded-lg bg-secondary-100 overflow-hidden flex items-center justify-center h-[420px]', mode === 'calibrate' ? 'ring-2 ring-primary-500' : '')}
+      >
+        <canvas ref={canvasRef} className="block" />
+
+        {boundaries.length > 0 && mode === 'view' && (
+          <div className="absolute bottom-3 right-3 bg-white/95 backdrop-blur-sm rounded-lg px-3 py-1.5 shadow-lg border border-secondary-200">
+            <span className="text-xs font-medium text-secondary-700">
+              {boundaries.length} boundary{boundaries.length > 1 ? 's' : ''} detected
+            </span>
+          </div>
+        )}
+      </div>
 
       {mode === 'calibrate' && (
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur-sm rounded-lg px-4 py-2 shadow-lg border border-secondary-200 text-center">
+        <div className="bg-secondary-50 rounded-lg px-4 py-2 border border-secondary-200 text-center">
           <p className="text-sm font-medium text-secondary-900">
             {calibrationPoints.length === 0
               ? 'Click to set first calibration point'
@@ -355,22 +365,14 @@ export default function ImageAnnotation({
       )}
 
       {mode === 'draw' && (
-        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 bg-white/95 backdrop-blur-sm rounded-lg px-4 py-2 shadow-lg border border-secondary-200 text-center pointer-events-none">
+        <div className="bg-secondary-50 rounded-lg px-4 py-2 border border-secondary-200 text-center">
           <p className="text-sm font-medium text-secondary-900">
             {drawPoints.length === 0
-              ? 'Click around your land border to place points'
+              ? 'Click around your border to place points (or drag existing points)'
               : drawPoints.length < 3
               ? `${drawPoints.length} point(s) marked — add at least ${3 - drawPoints.length} more`
-              : `${drawPoints.length} border points marked — click more or confirm below`}
+              : `${drawPoints.length} border points marked — click to add, drag to adjust, or confirm below`}
           </p>
-        </div>
-      )}
-
-      {boundaries.length > 0 && mode === 'view' && (
-        <div className="absolute bottom-4 right-4 bg-white/95 backdrop-blur-sm rounded-lg px-3 py-1.5 shadow-lg border border-secondary-200">
-          <span className="text-xs font-medium text-secondary-700">
-            {boundaries.length} boundary{boundaries.length > 1 ? 's' : ''} detected
-          </span>
         </div>
       )}
     </div>
