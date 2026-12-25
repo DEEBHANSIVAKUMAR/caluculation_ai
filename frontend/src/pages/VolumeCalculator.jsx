@@ -38,6 +38,16 @@ const projectSchema = z.object({
   }).optional(),
 });
 
+const DISTANCE_UNITS = [
+  { value: 'mm', label: 'Millimeters (mm)', factor: 0.001 },
+  { value: 'cm', label: 'Centimeters (cm)', factor: 0.01 },
+  { value: 'm', label: 'Meters (m)', factor: 1 },
+  { value: 'km', label: 'Kilometers (km)', factor: 1000 },
+  { value: 'in', label: 'Inches (in)', factor: 0.0254 },
+  { value: 'ft', label: 'Feet (ft)', factor: 0.3048 },
+  { value: 'yd', label: 'Yards (yd)', factor: 0.9144 },
+];
+
 const STEPS = [
   { id: 'details', label: 'Project Details', icon: '📝' },
   { id: 'upload', label: 'Upload Cross-Sections', icon: '📷' },
@@ -62,6 +72,7 @@ export default function VolumeCalculator() {
   });
   const [calibrationMode, setCalibrationMode] = useState(false);
   const [distances, setDistances] = useState([]);
+  const [distanceUnit, setDistanceUnit] = useState('m');
   const [calculationResult, setCalculationResult] = useState(null);
   const [calculating, setCalculating] = useState(false);
   const [processing, setProcessing] = useState(false);
@@ -150,10 +161,12 @@ export default function VolumeCalculator() {
   };
 
   const handleCalculate = async () => {
-    if (!projectId || selectedImageIds.length < 1) return;
+    if (!projectId || selectedImageIds.length < 2) return;
     setCalculating(true);
     try {
-      const result = await calculateVolume(projectId, selectedImageIds, method, scaleReference, distances);
+      const factor = DISTANCE_UNITS.find(u => u.value === distanceUnit)?.factor || 1;
+      const distancesInMeters = distances.map(d => (parseFloat(d) || 0) * factor);
+      const result = await calculateVolume(projectId, selectedImageIds, method, scaleReference, distancesInMeters);
       setCalculationResult(result);
       setCalculationSteps(result.steps || []);
       setShowSteps(true);
@@ -201,14 +214,14 @@ export default function VolumeCalculator() {
   const canProceed = () => {
     switch (currentStep) {
       case 0: return title.trim().length > 0;
-      case 1: return uploadedImages.length >= 1;
+      case 1: return uploadedImages.length >= 2 && selectedImageIds.length >= 2;
       case 2: return scaleReference.knownLength > 0 && scaleReference.pixelLength > 0;
-      case 3: return selectedImageIds.length >= 1 && selectedImageIds.every(id => boundariesData[id]);
+      case 3: return selectedImageIds.length >= 2 && selectedImageIds.every(id => boundariesData[id]);
       case 4: {
         const required = Math.max(1, selectedImageIds.length - 1);
         return distances.length === required && distances.every(d => d > 0);
       }
-      case 5: return selectedImageIds.length >= 1 && boundariesData[selectedImageIds[0]];
+      case 5: return selectedImageIds.length >= 2 && boundariesData[selectedImageIds[0]];
       default: return false;
     }
   };
@@ -310,13 +323,15 @@ export default function VolumeCalculator() {
               />
             )}
 
-            {currentStep === 4 && selectedImageIds.length >= 1 && (
+            {currentStep === 4 && selectedImageIds.length >= 2 && (
               <DistancesStep
                 images={uploadedImages.filter(img => selectedImageIds.includes(img._id))}
                 boundariesData={boundariesData}
                 distances={distances}
                 setDistances={setDistances}
                 updateDistance={updateDistance}
+                distanceUnit={distanceUnit}
+                setDistanceUnit={setDistanceUnit}
               />
             )}
 
@@ -417,7 +432,7 @@ function ImageUploadStep({ uploadedImages, selectedImageIds, setSelectedImageIds
       <div>
         <h2 className="text-lg font-semibold text-secondary-900 mb-4">Upload or Capture Cross-Section Photographs</h2>
         <p className="text-secondary-600 mb-4">
-          Upload 1 or more cross-section photos, or capture in real time using your camera.
+          Upload at least 2 cross-section photos (or capture in real time using your camera). Each pair of sections needs a depth/distance value.
         </p>
         <div className="space-y-4">
           <Dropzone onFilesChange={onFilesChange} disabled={processing} multiple maxFiles={20} />
@@ -428,7 +443,7 @@ function ImageUploadStep({ uploadedImages, selectedImageIds, setSelectedImageIds
       {uploadedImages.length > 0 && (
         <div>
           <h3 className="text-md font-medium text-secondary-900 mb-3">
-            Select cross-sections ({selectedImageIds.length} selected, minimum 1)
+            Select cross-sections ({selectedImageIds.length} selected, minimum 2)
           </h3>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {uploadedImages.map((image, index) => (
@@ -738,69 +753,67 @@ function BoundaryDetectionStep({ images, boundariesData, onDetectAll, onSaveManu
   );
 }
 
-function DistancesStep({ images, boundariesData, distances, updateDistance }) {
-  const isSingle = images.length === 1;
+function DistancesStep({ images, boundariesData, distances, updateDistance, distanceUnit, setDistanceUnit }) {
+  const unitFactor = DISTANCE_UNITS.find(u => u.value === distanceUnit)?.factor || 1;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold text-secondary-900 mb-4">
-          {isSingle ? 'Enter Depth / Height' : 'Enter Section Distances'}
-        </h2>
-        <p className="text-secondary-600 mb-4">
-          {isSingle
-            ? 'Specify the depth, thickness, or height of this cross-section (Volume = Area × Depth).'
-            : 'Specify the distance between consecutive cross-sections. These distances are used for numerical integration.'}
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 className="text-lg font-semibold text-secondary-900 mb-2">Enter Section Depths / Distances</h2>
+          <p className="text-secondary-600">
+            Loaded <strong>{images.length}</strong> cross-sections → enter <strong>{Math.max(1, images.length - 1)}</strong> depth/distance value(s) between consecutive sections.
+          </p>
+        </div>
+        <div className="w-56">
+          <Input
+            label="Depth / Distance Unit"
+            type="select"
+            value={distanceUnit}
+            onChange={(e) => setDistanceUnit(e.target.value)}
+          >
+            {DISTANCE_UNITS.map((u) => (
+              <option key={u.value} value={u.value}>{u.label}</option>
+            ))}
+          </Input>
+        </div>
       </div>
 
       <Card className="p-4">
         <div className="space-y-4">
-          {isSingle ? (
-            <div className="flex items-center gap-4 p-4 bg-secondary-50 rounded-lg">
-              <div className="w-16 h-16 rounded-lg overflow-hidden bg-secondary-100 flex-shrink-0">
-                <img src={getImageUrl(images[0].url)} alt="" className="w-full h-full object-cover" />
-              </div>
-              <div className="flex-1">
-                <p className="font-medium text-secondary-900">Cross-Section Depth / Height (L)</p>
-                <p className="text-sm text-secondary-500">Extrusion depth perpendicular to the image</p>
-              </div>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="number"
-                  step="0.01"
-                  min="0.01"
-                  value={distances[0] || ''}
-                  onChange={(e) => updateDistance(0, e.target.value)}
-                  className="w-32"
-                />
-                <span className="text-secondary-500">meters</span>
-              </div>
-            </div>
-          ) : (
-            images.slice(0, -1).map((image, index) => (
-              <div key={index} className="flex items-center gap-4 p-4 bg-secondary-50 rounded-lg">
+          {images.slice(0, -1).map((image, index) => {
+            const rawVal = distances[index] || 0;
+            const metersVal = rawVal * unitFactor;
+            return (
+              <div key={index} className="flex flex-wrap items-center gap-4 p-4 bg-secondary-50 rounded-lg">
                 <div className="w-16 h-16 rounded-lg overflow-hidden bg-secondary-100 flex-shrink-0">
                   <img src={getImageUrl(image.url)} alt="" className="w-full h-full object-cover" />
                 </div>
-                <div className="flex-1">
+                <div className="flex-1 min-w-[180px]">
                   <p className="font-medium text-secondary-900">Section {index + 1} → Section {index + 2}</p>
-                  <p className="text-sm text-secondary-500">Distance between cross-sections</p>
+                  <p className="text-sm text-secondary-500">
+                    Depth / distance between Section {index + 1} and Section {index + 2}
+                  </p>
                 </div>
-                <div className="flex items-center gap-2">
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={distances[index] || ''}
-                    onChange={(e) => updateDistance(index, e.target.value)}
-                    className="w-32"
-                  />
-                  <span className="text-secondary-500">meters</span>
+                <div className="flex flex-col items-end gap-1">
+                  <div className="flex items-center gap-2">
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0.0001"
+                      value={distances[index] || ''}
+                      onChange={(e) => updateDistance(index, e.target.value)}
+                      className="w-32"
+                    />
+                    <span className="text-secondary-700 font-medium w-8">{distanceUnit}</span>
+                  </div>
+                  {distanceUnit !== 'm' && rawVal > 0 && (
+                    <span className="text-xs text-secondary-500">= {metersVal.toFixed(4)} m</span>
+                  )}
                 </div>
               </div>
-            ))
-          )}
+            );
+          })}
         </div>
 
         <div className="mt-4 p-4 bg-primary-50 border border-primary-200 rounded-lg">
